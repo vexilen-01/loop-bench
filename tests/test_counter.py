@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from src.llm import DailyCapExceeded, DailyRequestCounter
+
+
+def test_counter_starts_empty(tmp_path: Path) -> None:
+    counter = DailyRequestCounter(tmp_path / "requests.json", cap=3)
+
+    assert counter.used("gemini") == 0
+    assert counter.remaining("gemini") == 3
+
+
+def test_reserve_increments_and_persists(tmp_path: Path) -> None:
+    path = tmp_path / "requests.json"
+    counter = DailyRequestCounter(path, cap=3, clock=lambda: date(2026, 11, 3))
+
+    assert counter.reserve("gemini") == 1
+    assert counter.reserve("gemini") == 2
+    assert path.exists()
+
+    reopened = DailyRequestCounter(path, cap=3, clock=lambda: date(2026, 11, 3))
+    assert reopened.used("gemini") == 2
+    assert reopened.remaining("gemini") == 1
+
+
+def test_counter_is_per_provider(tmp_path: Path) -> None:
+    counter = DailyRequestCounter(tmp_path / "requests.json", cap=2)
+
+    counter.reserve("gemini")
+    counter.reserve("gemini")
+
+    assert counter.remaining("gemini") == 0
+    assert counter.remaining("groq") == 2
+    with pytest.raises(DailyCapExceeded):
+        counter.reserve("gemini")
+
+
+def test_cap_is_enforced(tmp_path: Path) -> None:
+    counter = DailyRequestCounter(tmp_path / "requests.json", cap=1)
+    counter.reserve("gemini")
+
+    with pytest.raises(DailyCapExceeded, match="1/1"):
+        counter.reserve("gemini")
+
+
+def test_counter_resets_on_a_new_day(tmp_path: Path) -> None:
+    path = tmp_path / "requests.json"
+    today = DailyRequestCounter(path, cap=2, clock=lambda: date(2026, 11, 3))
+    today.reserve("gemini")
+    today.reserve("gemini")
+
+    tomorrow = DailyRequestCounter(path, cap=2, clock=lambda: date(2026, 11, 4))
+
+    assert tomorrow.used("gemini") == 0
+    assert tomorrow.remaining("gemini") == 2
+
+
+def test_corrupt_state_file_is_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "requests.json"
+    path.write_text("{not json", encoding="utf-8")
+
+    counter = DailyRequestCounter(path, cap=2)
+
+    assert counter.used("gemini") == 0
+    assert counter.reserve("gemini") == 1

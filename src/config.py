@@ -1,0 +1,109 @@
+"""Provider configuration resolved from environment variables.
+
+Only names are documented here; real keys live in `.env` (never committed) and are
+read at runtime through `load_settings`.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+from dotenv import load_dotenv
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DAILY_REQUEST_CAP = 200
+DEFAULT_PROVIDER = "gemini"
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    """How to reach one OpenAI-compatible provider."""
+
+    name: str
+    base_url: str
+    api_key_env: str
+
+
+PROVIDERS: dict[str, ProviderSpec] = {
+    "gemini": ProviderSpec(
+        name="gemini",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        api_key_env="GEMINI_API_KEY",
+    ),
+    "groq": ProviderSpec(
+        name="groq",
+        base_url="https://api.groq.com/openai/v1",
+        api_key_env="GROQ_API_KEY",
+    ),
+    "openrouter": ProviderSpec(
+        name="openrouter",
+        base_url="https://openrouter.ai/api/v1",
+        api_key_env="OPENROUTER_API_KEY",
+    ),
+}
+
+
+class ConfigError(RuntimeError):
+    """Raised when the environment does not describe a usable provider."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    provider: str
+    model: str
+    api_key: str
+    base_url: str
+    daily_request_cap: int = DEFAULT_DAILY_REQUEST_CAP
+
+
+def load_env(dotenv_path: Path | None = None) -> None:
+    """Load `.env` into the process environment without overriding real env vars.
+
+    Called by entry points only, so importing the package never reads secrets.
+    """
+    load_dotenv(dotenv_path=dotenv_path or REPO_ROOT / ".env", override=False)
+
+
+def load_settings(env: Mapping[str, str] | None = None) -> Settings:
+    """Build `Settings` from the environment, failing loudly on anything missing."""
+    source = os.environ if env is None else env
+
+    provider_name = (source.get("PROVIDER") or DEFAULT_PROVIDER).strip().lower()
+    spec = PROVIDERS.get(provider_name)
+    if spec is None:
+        supported = ", ".join(sorted(PROVIDERS))
+        raise ConfigError(f"Unknown PROVIDER={provider_name!r}. Supported: {supported}.")
+
+    model = (source.get("MODEL") or "").strip()
+    if not model:
+        raise ConfigError("MODEL is not set. Add MODEL=<model-id> to your .env file.")
+
+    api_key = (source.get(spec.api_key_env) or "").strip()
+    if not api_key:
+        raise ConfigError(
+            f"PROVIDER={provider_name} requires {spec.api_key_env} to be set. "
+            "Add it to your .env file; it is never logged."
+        )
+
+    return Settings(
+        provider=provider_name,
+        model=model,
+        api_key=api_key,
+        base_url=spec.base_url,
+        daily_request_cap=_parse_cap(source.get("DAILY_REQUEST_CAP")),
+    )
+
+
+def _parse_cap(raw: str | None) -> int:
+    if raw is None or not raw.strip():
+        return DEFAULT_DAILY_REQUEST_CAP
+    try:
+        cap = int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"DAILY_REQUEST_CAP must be an integer, got {raw!r}.") from exc
+    if cap <= 0:
+        raise ConfigError(f"DAILY_REQUEST_CAP must be positive, got {cap}.")
+    return cap

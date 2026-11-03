@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src.config import Settings
+from src.llm import (
+    ChatResult,
+    DailyCapExceeded,
+    DailyRequestCounter,
+    LLMClient,
+    LLMError,
+)
+
+
+class FakeHTTPError(Exception):
+    """Duck-typed stand-in for an SDK error: has status_code and response.headers."""
+
+    def __init__(self, status: int, *, headers: dict[str, str] | None = None) -> None:
+        super().__init__(f"http {status}")
+        self.status_code = status
+        self.response = SimpleNamespace(status_code=status, headers=headers or {})
+
+
+class ScriptedBackend:
+    name = "scripted"
+
+    def __init__(self, *steps: object) -> None:
+        self._steps = list(steps)
+        self.calls: list[list[dict[str, str]]] = []
+
+    def chat(self, messages, *, model, temperature, max_tokens):  # noqa: ANN001
+        self.calls.append(list(messages))
+        step = self._steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+def counter_at(tmp_path: Path, *, cap: int = 200) -> DailyRequestCounter:
+    return DailyRequestCounter(tmp_path / "requests.json", cap=cap)
+
+
+def make_client(
+    backend: ScriptedBackend,
+    *,
+    cap: int = 200,
+    max_attempts: int = 5,
+    counter: DailyRequestCounter | None = None,
+    tmp_path: Path | None = None,
+) -> tuple[LLMClient, list[float]]:
+    settings = Settings(
+        provider="gemini",
+        model="test-model",
+        api_key="test-key",
+        base_url="http://example.invalid/v1",
+        daily_request_cap=cap,
+    )
+    if counter is None:
+        assert tmp_path is not None
+        counter = counter_at(tmp_path, cap=cap)
+    slept: list[float] = []
+    client = LLMClient(
+        settings,
+        backend=backend,
+        counter=counter,
+        sleep=slept.append,
+        max_attempts=max_attempts,
+        base_delay=2.0,
+        max_delay=60.0,
+        jitter=0.0,
+        rng=lambda a, b: a,
+    )
+    return client, slept
+
+
+def test_retries_429_then_succeeds(tmp_path: Path) -> None:
+    backend = ScriptedBackend(
+        FakeHTTPError(429),
+        FakeHTTPError(429),
+        ChatResult("ok", prompt_tokens=5, completion_tokens=2),
+    )
+    client, slept = make_client(backend, tmp_path=tmp_path)
+
+    response = client.chat([{"role": "user", "content": "hi"}])
+
+    assert response.text == "ok"
+    assert response.attempts == 3
+    assert response.total_tokens == 7
+    assert len(backend.calls) == 3
+    # exponential backoff: 2s then 4s (jitter disabled for the test)
+    assert slept == [2.0, 4.0]
+
+
+def test_retries_5xx_and_network_errors(tmp_path: Path) -> None:
+    backend = ScriptedBackend(FakeHTTPError(503), ConnectionError("reset"), ChatResult("ok"))
+    client, slept = make_client(backend, tmp_path=tmp_path)
+
+    assert client.chat([{"role": "user", "content": "hi"}]).attempts == 3
+    assert len(slept) == 2
+
+
+def test_does_not_retry_client_errors(tmp_path: Path) -> None:
+    backend = ScriptedBackend(FakeHTTPError(400))
+    client, slept = make_client(backend, tmp_path=tmp_path)
+
+    with pytest.raises(LLMError):
+        client.chat([{"role": "user", "content": "hi"}])
+
+    assert len(backend.calls) == 1
+    assert slept == []
+
+
+def test_does_not_retry_unexpected_exceptions(tmp_path: Path) -> None:
+    backend = ScriptedBackend(ValueError("bad payload"))
+    client, slept = make_client(backend, tmp_path=tmp_path)
+
+    with pytest.raises(LLMError):
+        client.chat([{"role": "user", "content": "hi"}])
+
+    assert len(backend.calls) == 1
+    assert slept == []
+
+
+def test_gives_up_after_max_attempts(tmp_path: Path) -> None:
+    backend = ScriptedBackend(FakeHTTPError(429), FakeHTTPError(429), FakeHTTPError(429))
+    client, slept = make_client(backend, max_attempts=3, tmp_path=tmp_path)
+
+    with pytest.raises(LLMError, match="after 3 attempt"):
+        client.chat([{"role": "user", "content": "hi"}])
+
+    assert len(backend.calls) == 3
+    assert len(slept) == 2
+
+
+def test_honours_retry_after_header(tmp_path: Path) -> None:
+    backend = ScriptedBackend(FakeHTTPError(429, headers={"retry-after": "7"}), ChatResult("ok"))
+    client, slept = make_client(backend, tmp_path=tmp_path)
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    assert slept == [7.0]
+
+
+def test_daily_cap_blocks_request_before_it_is_sent(tmp_path: Path) -> None:
+    backend = ScriptedBackend(ChatResult("never"))
+    counter = counter_at(tmp_path, cap=1)
+    counter.reserve("gemini")
+    client, _ = make_client(backend, cap=1, counter=counter)
+
+    with pytest.raises(DailyCapExceeded):
+        client.chat([{"role": "user", "content": "hi"}])
+
+    assert backend.calls == []
+
+
+def test_retries_consume_the_daily_budget(tmp_path: Path) -> None:
+    counter = counter_at(tmp_path, cap=5)
+    backend = ScriptedBackend(FakeHTTPError(429), ChatResult("ok"))
+    client, _ = make_client(backend, counter=counter)
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    assert counter.used("gemini") == 2
