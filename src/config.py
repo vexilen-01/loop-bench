@@ -25,6 +25,7 @@ class ProviderSpec:
     base_url: str
     api_key_env: str
     default_daily_cap: int
+    default_daily_token_cap: int
 
 
 PROVIDERS: dict[str, ProviderSpec] = {
@@ -34,18 +35,21 @@ PROVIDERS: dict[str, ProviderSpec] = {
         api_key_env="GEMINI_API_KEY",
         # Free tier for small Gemini models is commonly 20 requests/day.
         default_daily_cap=20,
+        default_daily_token_cap=200_000,
     ),
     "groq": ProviderSpec(
         name="groq",
         base_url="https://api.groq.com/openai/v1",
         api_key_env="GROQ_API_KEY",
         default_daily_cap=200,
+        default_daily_token_cap=200_000,
     ),
     "openrouter": ProviderSpec(
         name="openrouter",
         base_url="https://openrouter.ai/api/v1",
         api_key_env="OPENROUTER_API_KEY",
         default_daily_cap=200,
+        default_daily_token_cap=200_000,
     ),
 }
 
@@ -62,6 +66,8 @@ class Settings:
     base_url: str
     daily_request_cap: int
     daily_request_cap_source: str = "provider default"
+    daily_token_cap: int | None = None
+    daily_token_cap_source: str = "provider default"
 
 
 def load_env(dotenv_path: Path | None = None) -> None:
@@ -94,6 +100,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         )
 
     cap, cap_source = resolve_daily_cap(spec, source)
+    token_cap, token_cap_source = resolve_daily_token_cap(spec, source)
 
     return Settings(
         provider=provider_name,
@@ -102,6 +109,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         base_url=spec.base_url,
         daily_request_cap=cap,
         daily_request_cap_source=cap_source,
+        daily_token_cap=token_cap,
+        daily_token_cap_source=token_cap_source,
     )
 
 
@@ -115,11 +124,21 @@ def resolve_daily_cap(spec: ProviderSpec, env: Mapping[str, str]) -> tuple[int, 
     return spec.default_daily_cap, f"{spec.name} default"
 
 
-def _parse_cap(raw: str, name: str) -> int:
+def resolve_daily_token_cap(spec: ProviderSpec, env: Mapping[str, str]) -> tuple[int | None, str]:
+    """Same precedence as requests; `0` disables the daily token budget."""
+    specific = f"{spec.name.upper()}_DAILY_TOKEN_CAP"
+    for name in (specific, "DAILY_TOKEN_CAP"):
+        raw = env.get(name)
+        if raw is not None and raw.strip():
+            return _parse_cap(raw, name, allow_zero=True) or None, name
+    return spec.default_daily_token_cap, f"{spec.name} default"
+
+
+def _parse_cap(raw: str, name: str, *, allow_zero: bool = False) -> int:
     try:
         cap = int(raw)
     except ValueError as exc:
         raise ConfigError(f"{name} must be an integer, got {raw!r}.") from exc
-    if cap <= 0:
-        raise ConfigError(f"{name} must be positive, got {cap}.")
+    if cap < 0 or (cap == 0 and not allow_zero):
+        raise ConfigError(f"{name} must be {'non-negative' if allow_zero else 'positive'}, got {cap}.")
     return cap

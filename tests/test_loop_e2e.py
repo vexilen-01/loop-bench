@@ -9,7 +9,7 @@ from typing import Iterator
 
 import pytest
 
-from src.llm import LLMResponse
+from src.llm import DailyCapExceeded, LLMResponse
 from src.loop import (
     LoopConfigError,
     RunConfig,
@@ -281,6 +281,23 @@ def test_verify_does_not_run_stale_bytecode(tmp_path: Path) -> None:
 
     assert second.passed is True, second.output
     assert not (workspace / "__pycache__").exists()
+
+
+def test_budget_exhaustion_is_reported_as_a_budget_error(tmp_path: Path) -> None:
+    """The batch runner keys its pause behaviour off error_kind, not the message."""
+    task = make_task(tmp_path)
+    client = FakeClient()
+
+    def refuse(messages, *, temperature=0.0, max_tokens=None):  # noqa: ANN001
+        raise DailyCapExceeded("Daily request cap reached for fake: 1/1 used today.")
+
+    client.chat = refuse  # type: ignore[method-assign]
+
+    with run_loop(task, client, tmp_path, max_iterations=2) as result:
+        assert result.passed is False
+        assert result.stop_reason is StopReason.ERROR
+        assert result.error_kind == "budget"
+        assert "DailyCapExceeded" in (result.error or "")
 
 
 def test_verify_timeout_is_reported(tmp_path: Path) -> None:

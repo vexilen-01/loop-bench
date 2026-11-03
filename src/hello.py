@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from src.config import ConfigError, REPO_ROOT
-from src.llm import DailyCapExceeded, LLMClient, LLMError
+from src.llm import BudgetExceeded, LLMClient, LLMError
 
 DEFAULT_PROMPT = "Reply with the single word: ok"
 DEFAULT_LOG_PATH = REPO_ROOT / "results" / "phase0.jsonl"
@@ -28,6 +28,7 @@ def append_jsonl(path: Path, record: dict[str, Any]) -> None:
 
 
 def build_record(client: LLMClient, prompt: str, response) -> dict[str, Any]:  # noqa: ANN001
+    usage = client.tracker.usage(client.settings.provider)
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "provider": client.settings.provider,
@@ -40,8 +41,10 @@ def build_record(client: LLMClient, prompt: str, response) -> dict[str, Any]:  #
         "total_tokens": response.total_tokens,
         "latency_s": round(response.latency_s, 3),
         "attempts": response.attempts,
-        "requests_today": client.counter.used(client.settings.provider),
+        "requests_today": usage.requests,
         "daily_request_cap": client.settings.daily_request_cap,
+        "tokens_today": usage.total_tokens,
+        "daily_token_cap": client.settings.daily_token_cap,
     }
 
 
@@ -63,7 +66,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"backend={getattr(client.backend, 'name', 'unknown')}")
     print(
         f"daily_cap={client.settings.daily_request_cap} "
-        f"(from {client.settings.daily_request_cap_source})"
+        f"(from {client.settings.daily_request_cap_source}) "
+        f"daily_token_cap={_format_token_cap(client)} "
+        f"(from {client.settings.daily_token_cap_source})"
     )
 
     try:
@@ -72,27 +77,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             temperature=args.temperature,
             max_tokens=args.max_tokens,
         )
-    except DailyCapExceeded as exc:
+    except BudgetExceeded as exc:
         print(f"cap reached: {exc}", file=sys.stderr)
         return 3
     except LLMError as exc:
         print(f"request failed: {exc}", file=sys.stderr)
         return 1
 
+    usage = client.tracker.usage(client.settings.provider)
     print("--- response ---")
     print(response.text)
     print("--- usage ---")
     print(
         f"tokens in/out/total={response.prompt_tokens}/{response.completion_tokens}/"
         f"{response.total_tokens} latency={response.latency_s:.2f}s attempts={response.attempts} "
-        f"requests_today={client.counter.used(client.settings.provider)}"
-        f"/{client.settings.daily_request_cap}"
+        f"requests_today={usage.requests}"
+        f"/{client.settings.daily_request_cap} tokens_today={usage.total_tokens}"
+        f"/{_format_token_cap(client)}"
     )
 
     record = build_record(client, args.prompt, response)
     append_jsonl(args.log, record)
     print(f"logged to {args.log}")
     return 0
+
+
+def _format_token_cap(client: LLMClient) -> str:
+    cap = client.settings.daily_token_cap
+    return "off" if cap is None else str(cap)
 
 
 if __name__ == "__main__":

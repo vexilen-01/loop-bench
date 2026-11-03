@@ -9,7 +9,8 @@ from src.config import Settings
 from src.llm import (
     ChatResult,
     DailyCapExceeded,
-    DailyRequestCounter,
+    DailyTokenBudgetExceeded,
+    DailyUsageTracker,
     LLMClient,
     LLMError,
 )
@@ -46,16 +47,19 @@ class ScriptedBackend:
         return step
 
 
-def counter_at(tmp_path: Path, *, cap: int = 200) -> DailyRequestCounter:
-    return DailyRequestCounter(tmp_path / "requests.json", cap=cap)
+def tracker_at(
+    tmp_path: Path, *, cap: int = 200, token_cap: int | None = None
+) -> DailyUsageTracker:
+    return DailyUsageTracker(tmp_path / "requests.json", request_cap=cap, token_cap=token_cap)
 
 
 def make_client(
     backend: ScriptedBackend,
     *,
     cap: int = 200,
+    token_cap: int | None = None,
     max_attempts: int = 5,
-    counter: DailyRequestCounter | None = None,
+    tracker: DailyUsageTracker | None = None,
     tmp_path: Path | None = None,
 ) -> tuple[LLMClient, list[float]]:
     settings = Settings(
@@ -64,15 +68,16 @@ def make_client(
         api_key="test-key",
         base_url="http://example.invalid/v1",
         daily_request_cap=cap,
+        daily_token_cap=token_cap,
     )
-    if counter is None:
+    if tracker is None:
         assert tmp_path is not None
-        counter = counter_at(tmp_path, cap=cap)
+        tracker = tracker_at(tmp_path, cap=cap, token_cap=token_cap)
     slept: list[float] = []
     client = LLMClient(
         settings,
         backend=backend,
-        counter=counter,
+        tracker=tracker,
         sleep=slept.append,
         max_attempts=max_attempts,
         base_delay=2.0,
@@ -153,14 +158,52 @@ def test_honours_retry_after_header(tmp_path: Path) -> None:
 
 def test_daily_cap_blocks_request_before_it_is_sent(tmp_path: Path) -> None:
     backend = ScriptedBackend(ChatResult("never"))
-    counter = counter_at(tmp_path, cap=1)
-    counter.reserve("gemini")
-    client, _ = make_client(backend, cap=1, counter=counter)
+    tracker = tracker_at(tmp_path, cap=1)
+    tracker.reserve_request("gemini")
+    client, _ = make_client(backend, cap=1, tracker=tracker)
 
     with pytest.raises(DailyCapExceeded):
         client.chat([{"role": "user", "content": "hi"}])
 
     assert backend.calls == []
+
+
+def test_token_budget_blocks_request_before_it_is_sent(tmp_path: Path) -> None:
+    backend = ScriptedBackend(ChatResult("never"))
+    tracker = tracker_at(tmp_path, token_cap=100)
+    tracker.record_tokens("gemini", 80, 20)
+    client, _ = make_client(backend, token_cap=100, tracker=tracker)
+
+    with pytest.raises(DailyTokenBudgetExceeded):
+        client.chat([{"role": "user", "content": "hi"}])
+
+    assert backend.calls == []
+    # a request that was never sent must not be counted
+    assert tracker.usage("gemini").requests == 0
+
+
+def test_successful_response_tokens_are_recorded(tmp_path: Path) -> None:
+    tracker = tracker_at(tmp_path)
+    backend = ScriptedBackend(ChatResult("ok", prompt_tokens=30, completion_tokens=12))
+    client, _ = make_client(backend, tracker=tracker)
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    usage = tracker.usage("gemini")
+    assert (usage.prompt_tokens, usage.completion_tokens) == (30, 12)
+    assert usage.requests == 1
+
+
+def test_failed_attempts_count_requests_but_do_not_record_tokens(tmp_path: Path) -> None:
+    tracker = tracker_at(tmp_path)
+    backend = ScriptedBackend(FakeHTTPError(503), ChatResult("ok", prompt_tokens=10, completion_tokens=1))
+    client, _ = make_client(backend, tracker=tracker)
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    usage = tracker.usage("gemini")
+    assert usage.requests == 2
+    assert usage.total_tokens == 11
 
 
 def test_sdk_level_retries_are_disabled(monkeypatch) -> None:  # noqa: ANN001
@@ -181,13 +224,13 @@ def test_sdk_level_retries_are_disabled(monkeypatch) -> None:  # noqa: ANN001
 
 
 def test_retries_consume_the_daily_budget(tmp_path: Path) -> None:
-    counter = counter_at(tmp_path, cap=5)
+    tracker = tracker_at(tmp_path, cap=5)
     backend = ScriptedBackend(FakeHTTPError(429), ChatResult("ok"))
-    client, _ = make_client(backend, counter=counter)
+    client, _ = make_client(backend, tracker=tracker)
 
     client.chat([{"role": "user", "content": "hi"}])
 
-    assert counter.used("gemini") == 2
+    assert tracker.usage("gemini").requests == 2
 
 
 def test_daily_quota_429_is_not_retried(tmp_path: Path) -> None:
@@ -212,7 +255,7 @@ def test_daily_quota_429_is_not_retried(tmp_path: Path) -> None:
 
     assert len(backend.calls) == 1
     assert slept == []
-    assert client.counter.is_blocked("gemini")
+    assert client.tracker.is_blocked("gemini")
 
     # the provider is remembered as blocked, so the next run fails without a request
     with pytest.raises(DailyCapExceeded):

@@ -113,3 +113,54 @@ def test_invalid_request_cap_is_rejected() -> None:
 
     with pytest.raises(ConfigError, match="GEMINI_DAILY_REQUEST_CAP"):
         load_settings(base_env(GEMINI_DAILY_REQUEST_CAP="-1"))
+
+
+def test_token_cap_defaults_to_the_provider_value() -> None:
+    settings = load_settings(base_env())
+
+    assert settings.daily_token_cap == 200_000
+    assert settings.daily_token_cap_source == "gemini default"
+
+
+def test_global_token_cap_overrides_the_provider_default() -> None:
+    settings = load_settings(base_env(DAILY_TOKEN_CAP="12345"))
+
+    assert settings.daily_token_cap == 12_345
+    assert settings.daily_token_cap_source == "DAILY_TOKEN_CAP"
+
+
+def test_provider_specific_token_cap_beats_the_global_cap() -> None:
+    settings = load_settings(
+        base_env(
+            PROVIDER="groq",
+            GROQ_API_KEY="key",
+            DAILY_TOKEN_CAP="12345",
+            GROQ_DAILY_TOKEN_CAP="555",
+        )
+    )
+
+    assert settings.daily_token_cap == 555
+    assert settings.daily_token_cap_source == "GROQ_DAILY_TOKEN_CAP"
+
+
+def test_zero_token_cap_disables_the_daily_budget() -> None:
+    settings = load_settings(base_env(GEMINI_DAILY_TOKEN_CAP="0"))
+
+    assert settings.daily_token_cap is None
+
+
+def test_token_and_request_caps_are_independent() -> None:
+    settings = load_settings(
+        base_env(GROQ_DAILY_REQUEST_CAP="9", GROQ_DAILY_TOKEN_CAP="", PROVIDER="groq", GROQ_API_KEY="k")
+    )
+
+    assert settings.daily_request_cap == 9
+    assert settings.daily_token_cap == 200_000
+
+
+def test_invalid_token_cap_is_rejected() -> None:
+    with pytest.raises(ConfigError, match="DAILY_TOKEN_CAP"):
+        load_settings(base_env(DAILY_TOKEN_CAP="plenty"))
+
+    with pytest.raises(ConfigError, match="DAILY_TOKEN_CAP"):
+        load_settings(base_env(DAILY_TOKEN_CAP="-5"))

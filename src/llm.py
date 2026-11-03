@@ -1,4 +1,4 @@
-"""Thin LLM client: one chat request, retries with backoff, persisted daily cap.
+"""Thin LLM client: one chat request, retries with backoff, persisted daily budgets.
 
 The SDK is only used behind `ChatBackend`, so the retry/counter logic can be tested
 without any network access, and an alternative SDK can be plugged in later.
@@ -10,7 +10,7 @@ import json
 import os
 import random
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -34,8 +34,16 @@ DAILY_QUOTA_MARKERS = (
 )
 
 
-class DailyCapExceeded(RuntimeError):
+class BudgetExceeded(RuntimeError):
+    """Raised when a persisted daily budget is spent."""
+
+
+class DailyCapExceeded(BudgetExceeded):
     """Raised when today's request budget is already spent."""
+
+
+class DailyTokenBudgetExceeded(BudgetExceeded):
+    """Raised when today's token budget is already spent."""
 
 
 class LLMError(RuntimeError):
@@ -116,38 +124,57 @@ class OpenAICompatBackend:
         )
 
 
+@dataclass(frozen=True)
+class Usage:
+    requests: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
 @dataclass
-class _CounterState:
+class _UsageState:
     day: date
-    providers: dict[str, int]
+    providers: dict[str, Usage]
     blocked: list[str] = field(default_factory=list)
 
 
-class DailyRequestCounter:
-    """Persisted per-provider request counter, keyed by calendar day.
+class DailyUsageTracker:
+    """Persisted per-provider usage for one calendar day.
 
-    Every HTTP attempt is counted (retries included), because retries are what
-    actually consume a free-tier quota. A provider that reports its daily quota as
-    exhausted is also marked blocked for the rest of the day, so later runs fail
-    fast instead of probing the API again.
+    Requests and tokens are tracked separately: every HTTP attempt counts as a
+    request (retries included), and tokens are recorded from each successful
+    response. A provider that reports its daily quota as exhausted is marked
+    blocked for the rest of the day, so later runs fail fast without probing the
+    API. The on-disk file also accepts the older `provider: <int>` shape.
     """
 
     def __init__(
         self,
         path: Path | str | None = None,
         *,
-        cap: int,
+        request_cap: int,
+        token_cap: int | None = None,
         clock: Callable[[], date] = date.today,
     ) -> None:
         self.path = Path(path) if path is not None else DEFAULT_COUNTER_PATH
-        self.cap = cap
+        self.request_cap = request_cap
+        self.token_cap = token_cap
         self._clock = clock
 
-    def used(self, provider: str) -> int:
-        return self._read().providers.get(provider, 0)
+    def usage(self, provider: str) -> Usage:
+        return self._read().providers.get(provider, Usage())
 
-    def remaining(self, provider: str) -> int:
-        return max(0, self.cap - self.used(provider))
+    def remaining_requests(self, provider: str) -> int:
+        return max(0, self.request_cap - self.usage(provider).requests)
+
+    def remaining_tokens(self, provider: str) -> int | None:
+        if self.token_cap is None:
+            return None
+        return max(0, self.token_cap - self.usage(provider).total_tokens)
 
     def is_blocked(self, provider: str) -> bool:
         return provider in self._read().blocked
@@ -159,7 +186,18 @@ class DailyRequestCounter:
             state.blocked.append(provider)
             self._write(state)
 
-    def reserve(self, provider: str) -> int:
+    def ensure_token_budget(self, provider: str) -> None:
+        """Raise before spending a request once today's tokens are used up."""
+        if self.token_cap is None:
+            return
+        used = self.usage(provider).total_tokens
+        if used >= self.token_cap:
+            raise DailyTokenBudgetExceeded(
+                f"Daily token budget reached for {provider}: {used}/{self.token_cap} "
+                "tokens used today. Raise the provider's token cap or resume tomorrow."
+            )
+
+    def reserve_request(self, provider: str) -> int:
         """Count one request before it is sent, or raise `DailyCapExceeded`."""
         state = self._read()
         if provider in state.blocked:
@@ -167,41 +205,76 @@ class DailyRequestCounter:
                 f"{provider} reported its daily quota as exhausted; not sending more "
                 "requests today. Resume tomorrow or switch provider/model."
             )
-        used = state.providers.get(provider, 0)
-        if used >= self.cap:
+        used = state.providers.get(provider, Usage()).requests
+        if used >= self.request_cap:
             raise DailyCapExceeded(
-                f"Daily request cap reached for {provider}: {used}/{self.cap} used today. "
-                "Raise DAILY_REQUEST_CAP or resume tomorrow."
+                f"Daily request cap reached for {provider}: {used}/{self.request_cap} "
+                "used today. Raise the provider's request cap or resume tomorrow."
             )
-        state.providers[provider] = used + 1
+        state.providers[provider] = replace(
+            state.providers.get(provider, Usage()), requests=used + 1
+        )
         self._write(state)
         return used + 1
 
-    def _read(self) -> _CounterState:
+    def record_tokens(self, provider: str, prompt_tokens: int, completion_tokens: int) -> Usage:
+        """Add the usage reported by one successful response."""
+        state = self._read()
+        current = state.providers.get(provider, Usage())
+        updated = replace(
+            current,
+            prompt_tokens=current.prompt_tokens + max(0, prompt_tokens),
+            completion_tokens=current.completion_tokens + max(0, completion_tokens),
+        )
+        state.providers[provider] = updated
+        self._write(state)
+        return updated
+
+    def _read(self) -> _UsageState:
         today = self._clock()
         if not self.path.exists():
-            return _CounterState(day=today, providers={})
+            return _UsageState(day=today, providers={})
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             stored_day = date.fromisoformat(raw["date"])
-            providers = {str(k): int(v) for k, v in raw.get("providers", {}).items()}
+            providers = {
+                str(name): _parse_usage(value) for name, value in raw.get("providers", {}).items()
+            }
             blocked = [str(name) for name in raw.get("blocked", [])]
         except (OSError, ValueError, KeyError, TypeError):
-            return _CounterState(day=today, providers={})
+            return _UsageState(day=today, providers={})
         if stored_day != today:
-            return _CounterState(day=today, providers={})
-        return _CounterState(day=today, providers=providers, blocked=blocked)
+            return _UsageState(day=today, providers={})
+        return _UsageState(day=today, providers=providers, blocked=blocked)
 
-    def _write(self, state: _CounterState) -> None:
+    def _write(self, state: _UsageState) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "date": state.day.isoformat(),
-            "providers": state.providers,
+            "providers": {
+                name: {
+                    "requests": usage.requests,
+                    "prompt_tokens": usage.prompt_tokens,
+                    "completion_tokens": usage.completion_tokens,
+                }
+                for name, usage in state.providers.items()
+            },
             "blocked": state.blocked,
         }
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
+
+
+def _parse_usage(value: object) -> Usage:
+    if isinstance(value, dict):
+        return Usage(
+            requests=int(value.get("requests", 0) or 0),
+            prompt_tokens=int(value.get("prompt_tokens", 0) or 0),
+            completion_tokens=int(value.get("completion_tokens", 0) or 0),
+        )
+    # legacy schema: the provider value was a bare request count
+    return Usage(requests=int(value or 0))
 
 
 def status_code_of(exc: BaseException) -> int | None:
@@ -262,14 +335,14 @@ def retry_after_seconds(exc: BaseException) -> float | None:
 
 
 class LLMClient:
-    """One chat request with retry/backoff and a daily request budget."""
+    """One chat request with retry/backoff and persisted daily budgets."""
 
     def __init__(
         self,
         settings: Settings,
         *,
         backend: ChatBackend | None = None,
-        counter: DailyRequestCounter | None = None,
+        tracker: DailyUsageTracker | None = None,
         sleep: Callable[[float], None] = time.sleep,
         max_attempts: int = 5,
         base_delay: float = 2.0,
@@ -281,7 +354,10 @@ class LLMClient:
             raise ValueError("max_attempts must be >= 1")
         self.settings = settings
         self.backend = backend or OpenAICompatBackend(settings.api_key, settings.base_url)
-        self.counter = counter or DailyRequestCounter(cap=settings.daily_request_cap)
+        self.tracker = tracker or DailyUsageTracker(
+            request_cap=settings.daily_request_cap,
+            token_cap=settings.daily_token_cap,
+        )
         self._sleep = sleep
         self._rng = rng
         self.max_attempts = max_attempts
@@ -310,7 +386,9 @@ class LLMClient:
         started = time.perf_counter()
 
         for attempt in range(1, self.max_attempts + 1):
-            self.counter.reserve(self.provider)
+            # Token budget first: never count a request we are not going to send.
+            self.tracker.ensure_token_budget(self.provider)
+            self.tracker.reserve_request(self.provider)
             try:
                 result = self.backend.chat(
                     messages,
@@ -321,11 +399,12 @@ class LLMClient:
             except BaseException as exc:  # noqa: BLE001 - re-raised below
                 last_error = exc
                 if is_daily_quota_error(exc):
-                    self.counter.mark_exhausted(self.provider)
+                    self.tracker.mark_exhausted(self.provider)
+                    used = self.tracker.usage(self.provider).requests
                     raise LLMError(
                         f"{self.settings.provider} daily quota is exhausted "
                         f"({describe_error(exc)}). Requests used today: "
-                        f"{self.counter.used(self.provider)}/{self.counter.cap}. "
+                        f"{used}/{self.tracker.request_cap}. "
                         "Wait for the quota to reset, or switch provider/model. Not retrying."
                     ) from exc
                 if not is_retryable(exc) or attempt == self.max_attempts:
@@ -338,6 +417,9 @@ class LLMClient:
                 self._sleep(delay)
                 continue
 
+            self.tracker.record_tokens(
+                self.provider, result.prompt_tokens, result.completion_tokens
+            )
             return LLMResponse(
                 text=result.text,
                 model=self.settings.model,

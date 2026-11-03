@@ -8,9 +8,16 @@ from src.hello import append_jsonl, build_record
 
 
 class StubClient:
-    settings = SimpleNamespace(provider="gemini", daily_request_cap=200, model="gemini-test")
+    settings = SimpleNamespace(
+        provider="gemini",
+        daily_request_cap=200,
+        daily_token_cap=100_000,
+        model="gemini-test",
+    )
     backend = SimpleNamespace(name="openai-compatible")
-    counter = SimpleNamespace(used=lambda provider: 4)
+    tracker = SimpleNamespace(
+        usage=lambda provider: SimpleNamespace(requests=4, total_tokens=99)
+    )
 
 
 def test_append_jsonl_adds_one_line_per_call(tmp_path: Path) -> None:
@@ -43,3 +50,5 @@ def test_record_has_the_documented_fields() -> None:
     assert record["latency_s"] == 0.123
     assert record["requests_today"] == 4
     assert record["daily_request_cap"] == 200
+    assert record["tokens_today"] == 99
+    assert record["daily_token_cap"] == 100_000

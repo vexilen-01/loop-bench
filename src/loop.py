@@ -24,7 +24,7 @@ from typing import Any, Callable, Sequence
 
 from src.config import REPO_ROOT, ConfigError
 from src.edits import parse_and_apply
-from src.llm import DailyCapExceeded, LLMClient, LLMError
+from src.llm import BudgetExceeded, LLMClient, LLMError
 from src.tasks import (
     PYTHON_PLACEHOLDER,
     Task,
@@ -174,6 +174,7 @@ class RunResult:
     baseline: VerifyResult
     last_output: str
     error: str | None = None
+    error_kind: str | None = None
 
     @property
     def total_tokens(self) -> int:
@@ -310,6 +311,7 @@ def run_task(
     conversation: list[dict[str, str]] = []
     stop_reason: StopReason | None = None
     error: str | None = None
+    error_kind: str | None = None
     last_output = baseline.output
 
     if baseline.passed:
@@ -392,8 +394,13 @@ def run_task(
 
                 if stop_reason is not None:
                     break
-        except (DailyCapExceeded, LLMError) as exc:
+        except BudgetExceeded as exc:
             stop_reason = StopReason.ERROR
+            error_kind = "budget"
+            error = f"{type(exc).__name__}: {exc}"
+        except LLMError as exc:
+            stop_reason = StopReason.ERROR
+            error_kind = "llm"
             error = f"{type(exc).__name__}: {exc}"
 
     passed = stop_reason is StopReason.SUCCESS
@@ -416,6 +423,7 @@ def run_task(
         baseline=baseline,
         last_output=last_output,
         error=error,
+        error_kind=error_kind,
     )
     _write_summary(run_dir, task, config, client, result, run_id)
     return result
@@ -452,15 +460,34 @@ def _write_summary(
             "requests": result.requests,
             "wall_time_s": result.wall_time_s,
             "error": result.error,
+            "error_kind": result.error_kind,
         },
         "workspace": str(result.workspace),
         "workspace_kept": result.workspace_kept,
         "last_output": result.last_output,
+        "daily_usage": _daily_usage(client),
         "finished_at": _now_iso(),
     }
     (run_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+
+
+def _daily_usage(client: LLMClient) -> dict[str, Any] | None:
+    """Snapshot of the provider's persisted budget, for inspecting a run later."""
+    tracker = getattr(client, "tracker", None)
+    provider = getattr(getattr(client, "settings", None), "provider", None)
+    if tracker is None or provider is None:
+        return None
+    usage = tracker.usage(provider)
+    return {
+        "requests": usage.requests,
+        "prompt_tokens": usage.prompt_tokens,
+        "completion_tokens": usage.completion_tokens,
+        "total_tokens": usage.total_tokens,
+        "request_cap": tracker.request_cap,
+        "token_cap": tracker.token_cap,
+    }
 
 
 def _jsonable(value: Any) -> Any:
@@ -538,7 +565,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"max_iterations={config.max_iterations} context={config.context_mode}")
     print(
         f"daily_cap={client.settings.daily_request_cap} "
-        f"(from {client.settings.daily_request_cap_source})"
+        f"(from {client.settings.daily_request_cap_source}) "
+        f"daily_token_cap={client.settings.daily_token_cap} "
+        f"(from {client.settings.daily_token_cap_source})"
     )
 
     result = run_task(task, config, client=client, on_iteration=_print_iteration)
@@ -553,7 +582,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"workspace={result.workspace}")
     if result.error:
         print(f"error: {result.error}", file=sys.stderr)
-        return 3 if "DailyCapExceeded" in result.error else 1
+        return 3 if result.error_kind == "budget" else 1
     return 0 if result.passed else 1
 
 

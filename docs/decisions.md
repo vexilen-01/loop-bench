@@ -24,6 +24,20 @@ the key was accepted (429/503 responses, never 401/403), so a fallback backend w
 
 ## Rate limits and accounting
 
+**Token budgets are per provider and per day too, defaulting to 200,000 tokens.** Requests and
+tokens share one persisted file (`.cache/requests.json`) with a `{requests, prompt_tokens,
+completion_tokens}` record per provider; `<PROVIDER>_DAILY_TOKEN_CAP` > `DAILY_TOKEN_CAP` > default,
+and `0` disables it. The token check runs *before* a request is counted, and only successful
+responses add tokens, so a retry storm burns requests rather than imaginary tokens. / A batch can run
+for weeks across many days and must pause cleanly on whichever budget runs out first; the file also
+accepts the old bare-integer schema so an existing cache keeps working. / Alternative: cap tokens per
+run only (already existed), which says nothing about the provider's daily allowance.
+
+**No retry is ever attempted once a daily budget is spent.** `ensure_token_budget` and
+`reserve_request` raise `BudgetExceeded` before the HTTP call; the loop records `error_kind=budget` so
+the batch runner can pause instead of marking a task as failed. / A budget stop is not a task result.
+/ Alternative: let the run fail as a normal model error, which would poison per-task statistics.
+
 **Count every HTTP attempt, including retries.** / Retries are what actually consume free-tier
 quota, so counting logical calls would flatter the results. The count only matches reality because
 SDK-level retries are disabled (see below). / Alternative: count completed requests only.
