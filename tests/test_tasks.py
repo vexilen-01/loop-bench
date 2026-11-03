@@ -36,6 +36,37 @@ def test_task_metadata_loads(name: str) -> None:
     assert task.goal
     assert task.verify[0] == "{python}"
     assert task.timeout_s > 0
+    assert task.difficulty in {"easy", "medium", "hard"}
+
+
+def test_difficulty_defaults_to_medium(tmp_path: Path) -> None:
+    (tmp_path / "task.json").write_text('{"goal": "fix it"}', encoding="utf-8")
+    (tmp_path / "starter").mkdir()
+    (tmp_path / "tests").mkdir()
+
+    assert load_task(tmp_path).difficulty == "medium"
+
+
+def test_unknown_difficulty_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "task.json").write_text(
+        '{"goal": "fix it", "difficulty": "impossible"}', encoding="utf-8"
+    )
+    (tmp_path / "starter").mkdir()
+    (tmp_path / "tests").mkdir()
+
+    with pytest.raises(TaskError, match="difficulty"):
+        load_task(tmp_path)
+
+
+def test_task_file_with_a_byte_order_mark_is_accepted(tmp_path: Path) -> None:
+    """Notepad writes UTF-8 with a BOM; that should not make a task unreadable."""
+    (tmp_path / "task.json").write_text(
+        '{"goal": "fix it", "difficulty": "easy"}', encoding="utf-8-sig"
+    )
+    (tmp_path / "starter").mkdir()
+    (tmp_path / "tests").mkdir()
+
+    assert load_task(tmp_path).difficulty == "easy"
 
 
 @pytest.mark.parametrize("name", TASK_NAMES)

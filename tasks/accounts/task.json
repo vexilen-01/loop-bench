@@ -2,5 +2,6 @@
   "name": "accounts",
   "goal": "accounts.py validates and normalises usernames. The length limit, the leading-letter rule and the whitespace handling are all wrong. Make every test in tests/ pass without editing anything under tests/.",
   "verify": ["{python}", "-m", "pytest", "-q"],
-  "timeout_s": 60
+  "timeout_s": 60,
+  "difficulty": "medium"
 }

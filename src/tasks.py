@@ -27,6 +27,8 @@ SOLUTION_DIR = "solution"
 PYTHON_PLACEHOLDER = "{python}"
 DEFAULT_VERIFY: tuple[str, ...] = (PYTHON_PLACEHOLDER, "-m", "pytest", "-q")
 DEFAULT_TIMEOUT_S = 120.0
+DIFFICULTIES = ("easy", "medium", "hard")
+DEFAULT_DIFFICULTY = "medium"
 SKIP_DIR_NAMES = {"__pycache__", ".pytest_cache", ".git", ".venv"}
 MAX_WORKSPACE_FILES = 30
 MAX_WORKSPACE_CHARS = 60_000
@@ -43,6 +45,7 @@ class Task:
     goal: str
     verify: tuple[str, ...] = DEFAULT_VERIFY
     timeout_s: float = DEFAULT_TIMEOUT_S
+    difficulty: str = DEFAULT_DIFFICULTY
 
     @property
     def starter_dir(self) -> Path:
@@ -67,7 +70,8 @@ def load_task(task_dir: Path | str) -> Task:
         raise TaskError(f"Missing {TASK_FILE} in {path}")
 
     try:
-        data = json.loads(task_file.read_text(encoding="utf-8"))
+        # `utf-8-sig` accepts a BOM, which Windows editors like Notepad add.
+        data = json.loads(task_file.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise TaskError(f"{task_file} is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
@@ -95,6 +99,12 @@ def load_task(task_dir: Path | str) -> Task:
 
     name = data.get("name") or path.name
 
+    difficulty = str(data.get("difficulty") or DEFAULT_DIFFICULTY).strip().lower()
+    if difficulty not in DIFFICULTIES:
+        raise TaskError(
+            f"{task_file} 'difficulty' must be one of {', '.join(DIFFICULTIES)}"
+        )
+
     if not (path / STARTER_DIR).is_dir():
         raise TaskError(f"Missing {STARTER_DIR}/ in {path}")
     if not (path / TESTS_DIR).is_dir():
@@ -106,6 +116,7 @@ def load_task(task_dir: Path | str) -> Task:
         goal=goal.strip(),
         verify=tuple(verify),
         timeout_s=timeout_s,
+        difficulty=difficulty,
     )
 
 

@@ -2,5 +2,6 @@
   "name": "textstats",
   "goal": "The helpers in textstats.py are broken: word counting mishandles repeated and non-space whitespace, and title_case uppercases everything. Make every test in tests/ pass without editing anything under tests/.",
   "verify": ["{python}", "-m", "pytest", "-q"],
-  "timeout_s": 60
+  "timeout_s": 60,
+  "difficulty": "medium"
 }
