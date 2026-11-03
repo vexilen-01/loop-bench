@@ -25,8 +25,8 @@ the key was accepted (429/503 responses, never 401/403), so a fallback backend w
 ## Rate limits and accounting
 
 **Count every HTTP attempt, including retries.** / Retries are what actually consume free-tier
-quota, so counting logical calls would flatter the results. / Alternative: count completed
-requests only.
+quota, so counting logical calls would flatter the results. The count only matches reality because
+SDK-level retries are disabled (see below). / Alternative: count completed requests only.
 
 **Never retry a daily-quota 429.** A 429 whose body reports an exhausted per-day allowance cannot
 recover inside a run; retrying multiplied one call into five requests and burned Gemini's 20/day
@@ -34,9 +34,17 @@ free tier. The provider is then remembered as *blocked for today* in the persist
 later runs fail fast without a network call. / Alternative: treat all 429s the same and rely on
 `Retry-After`, which does not help a per-day limit.
 
-**`DAILY_REQUEST_CAP` defaults to 200 (AGENTS.md) but should be set to the provider's real limit**
-(commented in `.env.example`). / The toolkit cannot know every free tier. / Alternative: hard-code
-20 for the development model, which would silently throttle other providers.
+**Per-provider caps: gemini 20, groq 200, openrouter 200 by default.** Precedence is
+`<PROVIDER>_DAILY_REQUEST_CAP` > `DAILY_REQUEST_CAP` > the provider default, and counts are keyed
+per provider in one file so switching `PROVIDER` never inherits another provider's usage. / Free
+tiers differ by an order of magnitude, so a single global cap is either unsafe or needlessly tight.
+/ Alternative: one global cap, which forced the Gemini limit onto Groq and vice versa.
+
+**`max_retries=0` on the SDK client.** The OpenAI SDK retries 429/5xx twice by default, so a single
+call from our client could become three HTTP requests that the persisted counter never saw. This is
+why our counter read 17 while Gemini reported its 20/day limit as reached: we counted logical
+attempts, Google counted HTTP requests. / One retry policy, one number. / Alternative: keep the SDK
+retries and multiply our count by a guessed factor.
 
 **Token cap defaults to 50,000 per run, configurable via `--token-cap`; `0` disables it.** /
 Caps the cost of a runaway loop without limiting normal runs; checked after each iteration, so a
@@ -77,9 +85,11 @@ model to edit before ever showing it a failure.
 as the pure function `decide_stop`. / One testable place for the rules, with the most informative
 reason reported. / Alternative: checks scattered through the loop body.
 
-**No progress = the same verifier output twice in a row.** / Directly from AGENTS.md; also catches
-models that reply without any valid edit block, since the output then repeats. / Alternative:
-compare file hashes, which misses "edited but still broken".
+**No progress = the same verifier output twice in a row, compared after normalising it.** /
+Directly from AGENTS.md; also catches models that reply without any valid edit block, since the
+output then repeats. Normalisation strips ANSI codes and pytest's `in 0.04s` timing, without which
+two identical failures never compare equal and the loop keeps spinning. / Alternative: compare file
+hashes, which misses "edited but still broken".
 
 **`fresh` context is the default; `persistent` keeps one growing conversation.** / `fresh` is
 bounded and is the fair baseline for later comparisons. / Alternative: persistent-by-default,

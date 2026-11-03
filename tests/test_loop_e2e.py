@@ -10,7 +10,14 @@ from typing import Iterator
 import pytest
 
 from src.llm import LLMResponse
-from src.loop import LoopConfigError, RunConfig, StopReason, run_task, run_verify
+from src.loop import (
+    LoopConfigError,
+    RunConfig,
+    StopReason,
+    normalize_output,
+    run_task,
+    run_verify,
+)
 from src.tasks import Task, load_task, materialize
 
 BROKEN_SOURCE = "def add(a, b):\n    return a - b\n"
@@ -139,6 +146,16 @@ def test_stops_at_max_iterations(tmp_path: Path) -> None:
         assert result.stop_reason is StopReason.MAX_ITERATIONS
         assert result.iterations == 3
         assert len(client.calls) == 3
+
+
+def test_normalize_output_ignores_timing_and_colour() -> None:
+    slow = "\x1b[31mFAILED tests/test_x.py::test_a\x1b[0m\n1 failed in 0.04s"
+    fast = "FAILED tests/test_x.py::test_a\n1 failed in 12.90s"
+
+    assert normalize_output(slow) == normalize_output(fast)
+
+    different = normalize_output("FAILED tests/test_x.py::test_b\n1 failed in 0.04s")
+    assert different != normalize_output(fast)
 
 
 def test_stops_when_the_failure_output_repeats(tmp_path: Path) -> None:

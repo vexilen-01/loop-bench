@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -244,6 +245,17 @@ def _clip_output(output: str, limit: int = VERIFY_OUTPUT_LIMIT) -> str:
     return f"{head}\n... [truncated] ...\n{tail}"
 
 
+def normalize_output(output: str) -> str:
+    """Strip volatile noise so two identical failures compare equal.
+
+    pytest appends `in 0.04s` to its summary, and ANSI colour codes vary by run.
+    Comparing raw output would hide real no-progress and let the loop spin.
+    """
+    cleaned = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    cleaned = re.sub(r"\b\d+(?:\.\d+)?s\b", "<t>", cleaned)
+    return " ".join(cleaned.split())
+
+
 def build_workspace_prompt(task: Task, workspace: Path, verify_output: str) -> str:
     files = read_workspace(workspace)
     return (
@@ -331,7 +343,7 @@ def run_task(
                 verify = run_verify(task, workspace, timeout_s=config.verify_timeout_s)
                 last_output = verify.output
 
-                if verify.output == previous_output:
+                if normalize_output(verify.output) == normalize_output(previous_output):
                     repeated_failure += 1
                 else:
                     repeated_failure = 1
