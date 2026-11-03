@@ -1,0 +1,6 @@
+{
+  "name": "ranges",
+  "goal": "ranges.py summarises lists of integers. merge_ranges does not sort or merge, and format_ranges prints single numbers as ranges. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": ["{python}", "-m", "pytest", "-q"],
+  "timeout_s": 60
+}
