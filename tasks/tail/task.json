@@ -1,0 +1,12 @@
+{
+  "name": "tail",
+  "goal": "tail.py returns the last n items of a sequence, or an empty list when n is zero or negative. Asking for zero items currently returns everything. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy"
+}

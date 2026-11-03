@@ -1,0 +1,12 @@
+{
+  "name": "int_list",
+  "goal": "int_list.py parses a comma-separated list of integers. Empty fields, including a trailing comma, must be skipped. The current code raises on them. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy"
+}

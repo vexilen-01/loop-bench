@@ -1,0 +1,12 @@
+{
+  "name": "pluralize",
+  "goal": "pluralize.py returns '1 item' for one item, '0 items' for none and 'N items' otherwise. Zero is currently treated as singular. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "rgb_hex",
+  "goal": "rgb_hex.py converts between #rrggbb strings and (r, g, b) tuples. Parsing uses the wrong number base for one channel, and formatting drops leading zeros. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "parse_bool",
+  "goal": "parse_bool.py reads booleans from configuration strings. It must accept true/yes/on/1 and false/no/off/0 in any case, and reject everything else. Most spellings are rejected today. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy"
+}

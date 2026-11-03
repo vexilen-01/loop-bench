@@ -1,0 +1,12 @@
+{
+  "name": "leap_year",
+  "goal": "leap_year.py reports whether a year is a leap year. Century years such as 1900 are currently misclassified. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy"
+}

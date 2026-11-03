@@ -1,0 +1,12 @@
+{
+  "name": "dedupe",
+  "goal": "dedupe.py removes duplicates while preserving the order in which values first appear. The current implementation loses the order. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy"
+}

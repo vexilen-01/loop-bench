@@ -1,0 +1,12 @@
+{
+  "name": "median",
+  "goal": "median.py computes the median of a list of numbers. It is correct for odd lengths but ignores the second middle value for even lengths. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy"
+}

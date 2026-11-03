@@ -25,7 +25,7 @@ def run_verify(workspace: Path) -> subprocess.CompletedProcess[str]:
 
 
 def test_tasks_directory_has_the_three_starter_tasks() -> None:
-    assert TASK_NAMES == ["accounts", "ranges", "textstats"]
+    assert {"accounts", "ranges", "textstats"} <= set(TASK_NAMES)
 
 
 @pytest.mark.parametrize("name", TASK_NAMES)
