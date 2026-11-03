@@ -16,11 +16,18 @@ from src.llm import (
 
 
 class FakeHTTPError(Exception):
-    """Duck-typed stand-in for an SDK error: has status_code and response.headers."""
+    """Duck-typed stand-in for an SDK error: has status_code, body and response.headers."""
 
-    def __init__(self, status: int, *, headers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        status: int,
+        *,
+        headers: dict[str, str] | None = None,
+        body: object | None = None,
+    ) -> None:
         super().__init__(f"http {status}")
         self.status_code = status
+        self.body = body
         self.response = SimpleNamespace(status_code=status, headers=headers or {})
 
 
@@ -164,3 +171,44 @@ def test_retries_consume_the_daily_budget(tmp_path: Path) -> None:
     client.chat([{"role": "user", "content": "hi"}])
 
     assert counter.used("gemini") == 2
+
+
+def test_daily_quota_429_is_not_retried(tmp_path: Path) -> None:
+    """A per-day quota 429 cannot recover inside a run, so it must not burn retries."""
+    backend = ScriptedBackend(
+        FakeHTTPError(
+            429,
+            body={
+                "error": {
+                    "code": 429,
+                    "message": "You exceeded your current quota, please check your plan and "
+                    "billing details. Quota exceeded for metric: "
+                    "generate_content_free_tier_requests, limit: 20, model: gemini-test",
+                }
+            },
+        )
+    )
+    client, slept = make_client(backend, tmp_path=tmp_path)
+
+    with pytest.raises(LLMError, match="quota is exhausted"):
+        client.chat([{"role": "user", "content": "hi"}])
+
+    assert len(backend.calls) == 1
+    assert slept == []
+    assert client.counter.is_blocked("gemini")
+
+    # the provider is remembered as blocked, so the next run fails without a request
+    with pytest.raises(DailyCapExceeded):
+        client.chat([{"role": "user", "content": "hi"}])
+    assert len(backend.calls) == 1
+
+
+def test_burst_429_is_still_retried(tmp_path: Path) -> None:
+    backend = ScriptedBackend(
+        FakeHTTPError(429, body={"error": {"message": "Too many requests per minute"}}),
+        ChatResult("ok"),
+    )
+    client, slept = make_client(backend, tmp_path=tmp_path)
+
+    assert client.chat([{"role": "user", "content": "hi"}]).attempts == 2
+    assert len(slept) == 1

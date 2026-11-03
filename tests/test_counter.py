@@ -68,3 +68,21 @@ def test_corrupt_state_file_is_ignored(tmp_path: Path) -> None:
 
     assert counter.used("gemini") == 0
     assert counter.reserve("gemini") == 1
+
+
+def test_mark_exhausted_blocks_further_requests_for_the_day(tmp_path: Path) -> None:
+    path = tmp_path / "requests.json"
+    counter = DailyRequestCounter(path, cap=200, clock=lambda: date(2026, 11, 3))
+    counter.mark_exhausted("gemini")
+
+    assert counter.is_blocked("gemini")
+    assert not counter.is_blocked("groq")
+    with pytest.raises(DailyCapExceeded, match="daily quota"):
+        counter.reserve("gemini")
+
+    reopened = DailyRequestCounter(path, cap=200, clock=lambda: date(2026, 11, 3))
+    assert reopened.is_blocked("gemini")
+
+    tomorrow = DailyRequestCounter(path, cap=200, clock=lambda: date(2026, 11, 4))
+    assert not tomorrow.is_blocked("gemini")
+    assert tomorrow.reserve("gemini") == 1
