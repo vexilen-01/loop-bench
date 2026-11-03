@@ -82,7 +82,14 @@ class OpenAICompatBackend:
     name = "openai-compatible"
 
     def __init__(self, api_key: str, base_url: str, client: object | None = None) -> None:
-        self._client = client or openai.OpenAI(api_key=api_key, base_url=base_url)
+        # max_retries=0 is deliberate: the SDK retries 429/5xx twice by default,
+        # which would send up to 3 HTTP requests per attempt behind our back and
+        # make the persisted request counter undercount the real quota use.
+        self._client = client or openai.OpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            max_retries=0,
+        )
 
     def chat(
         self,

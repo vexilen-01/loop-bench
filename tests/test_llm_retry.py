@@ -163,6 +163,23 @@ def test_daily_cap_blocks_request_before_it_is_sent(tmp_path: Path) -> None:
     assert backend.calls == []
 
 
+def test_sdk_level_retries_are_disabled(monkeypatch) -> None:  # noqa: ANN001
+    """The SDK retries 429/5xx twice by default, which our counter cannot see."""
+    captured: dict[str, object] = {}
+
+    def fake_openai(**kwargs: object) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("src.llm.openai.OpenAI", fake_openai)
+
+    from src.llm import OpenAICompatBackend
+
+    OpenAICompatBackend("key", "http://example.invalid/v1")
+
+    assert captured["max_retries"] == 0
+
+
 def test_retries_consume_the_daily_budget(tmp_path: Path) -> None:
     counter = counter_at(tmp_path, cap=5)
     backend = ScriptedBackend(FakeHTTPError(429), ChatResult("ok"))
