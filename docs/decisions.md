@@ -1,0 +1,105 @@
+# Decisions
+
+One short entry per non-obvious choice: **decision / reason / alternative considered**.
+Newest sections at the bottom.
+
+## Provider access
+
+**Provider table instead of scattered URLs.** `src/config.py` maps `PROVIDER` to a base URL and
+a key variable name (`gemini` → `GEMINI_API_KEY`, `groq` → `GROQ_API_KEY`, `openrouter` →
+`OPENROUTER_API_KEY`). / Keeps `llm.py` provider-agnostic and makes a new provider a one-line
+change. / Alternative: read a `BASE_URL` variable directly, which pushes provider knowledge into
+every deployment's `.env`.
+
+**`MODEL` is required, no hidden default.** / A silently chosen model would make Phase 3 results
+depend on an unrecorded variable. / Alternative: per-provider default model names.
+
+**`ChatBackend` seam around the SDK.** `LLMClient` owns retries, accounting and the cap; a backend
+owns the HTTP call. / Retry logic is testable with zero network, and a native SDK can be added
+without touching the loop. / Alternative: call `openai.OpenAI` directly everywhere.
+
+**Gemini via its OpenAI-compatible endpoint.** / One SDK covers all three targets. / Alternative:
+`google-genai` for Gemini only, at the cost of a second code path. This path was exercised live:
+the key was accepted (429/503 responses, never 401/403), so a fallback backend was not needed.
+
+## Rate limits and accounting
+
+**Count every HTTP attempt, including retries.** / Retries are what actually consume free-tier
+quota, so counting logical calls would flatter the results. / Alternative: count completed
+requests only.
+
+**Never retry a daily-quota 429.** A 429 whose body reports an exhausted per-day allowance cannot
+recover inside a run; retrying multiplied one call into five requests and burned Gemini's 20/day
+free tier. The provider is then remembered as *blocked for today* in the persisted counter, so
+later runs fail fast without a network call. / Alternative: treat all 429s the same and rely on
+`Retry-After`, which does not help a per-day limit.
+
+**`DAILY_REQUEST_CAP` defaults to 200 (AGENTS.md) but should be set to the provider's real limit**
+(commented in `.env.example`). / The toolkit cannot know every free tier. / Alternative: hard-code
+20 for the development model, which would silently throttle other providers.
+
+**Token cap defaults to 50,000 per run, configurable via `--token-cap`; `0` disables it.** /
+Caps the cost of a runaway loop without limiting normal runs; checked after each iteration, so a
+single iteration may overshoot. / Alternative: check before each call by predicting token cost,
+which would need a tokenizer dependency.
+
+## Edit format and safety
+
+**Full-file replacement blocks (`=== FILE: path ===` … `=== END FILE ===`).** / Small free models
+copy whole files far more reliably than they produce valid diffs, and a whole-file write is atomic.
+/ Alternative: unified diffs (fragile with free models) or JSON edit lists (easy to truncate).
+
+**Reject a block with no `=== END FILE ===`; accept one implicitly closed by the next `=== FILE:`.**
+/ A missing terminator usually means the reply was cut off, and applying half a file is worse than
+retrying. / Alternative: accept anything and hope the content is complete.
+
+**`tests/` is read-only and all paths are resolved inside the workspace.** Absolute paths, `..`,
+and drive letters are rejected before any write. / The verifier is the only trust anchor in the
+project, so the model must not be able to weaken it. / Alternative: allow test edits and diff the
+suite afterwards, which makes "success" meaningless.
+
+**Reference solutions live in `tasks/<name>/solution/`, outside the copied workspace.** /
+`materialize()` only copies `starter/` and `tests/`, so the answer cannot leak into a prompt, and
+the tests can assert every task is solvable. / Alternative: keep solutions in the test file as
+string literals.
+
+**Verify commands are argv lists in `task.json` with a `{python}` placeholder.** / No shell
+quoting differences on Windows, and the venv interpreter is used explicitly. / Alternative: a
+single string run through `shell=True`.
+
+## Loop behaviour
+
+**Baseline verify before iteration 1.** / Costs one subprocess and gives the model the real failure
+text immediately; also stops a run instantly if the task is already green. / Alternative: ask the
+model to edit before ever showing it a failure.
+
+**Stop precedence: success → max iterations → no progress → token cap → request cap.** Implemented
+as the pure function `decide_stop`. / One testable place for the rules, with the most informative
+reason reported. / Alternative: checks scattered through the loop body.
+
+**No progress = the same verifier output twice in a row.** / Directly from AGENTS.md; also catches
+models that reply without any valid edit block, since the output then repeats. / Alternative:
+compare file hashes, which misses "edited but still broken".
+
+**`fresh` context is the default; `persistent` keeps one growing conversation.** / `fresh` is
+bounded and is the fair baseline for later comparisons. / Alternative: persistent-by-default,
+which grows without limit and inflates token use.
+
+**Keep the workspace only when a run fails (or `--keep-temp`).** / Debugging a failure needs the
+files; successful runs would leave temp directories behind. / Alternative: always delete, or
+always keep.
+
+**Run artifacts: `results/runs/<run-id>/iterations.jsonl` plus `summary.json`.** / One JSONL line
+per iteration matches the project spec, and the summary makes a run readable without replaying the
+log. Raw logs stay gitignored; summary tables and charts can be committed later.
+
+## Verifier correctness
+
+**Clear `__pycache__`/`.pytest_cache` before every verify and set `PYTHONDONTWRITEBYTECODE=1`.**
+/ CPython validates a `.pyc` by source mtime (whole seconds) *and size*, so two edits in the same
+second that keep the byte count identical (`a - b` → `a + b`) reuse stale bytecode and the
+verifier reports the previous failure. Found by an end-to-end test that "fixed" the file and
+still failed. / Alternative: rely on pytest's cache invalidation, which has the same blind spot.
+
+**Verify timeout is per task (`timeout_s`, default 120s).** / Guards against infinite loops in
+starter code and model-generated code. / Alternative: one global timeout.
