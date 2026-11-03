@@ -1,5 +1,12 @@
 .env
 .venv/
 __pycache__/
+.pytest_cache/
 .ipynb_checkpoints/
-results/*.log
+
+# persisted daily LLM request counter
+.cache/
+
+# raw run logs stay local; summary tables and charts may be committed later
+results/runs/
+results/*.jsonl
