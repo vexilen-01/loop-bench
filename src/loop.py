@@ -1,0 +1,556 @@
+"""Minimal agent loop: prompt -> edit -> verify -> feed back -> repeat.
+
+Everything that touches the model's edits runs inside a temporary copy of the task,
+never in this repository.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from src.config import REPO_ROOT, ConfigError
+from src.edits import parse_and_apply
+from src.llm import DailyCapExceeded, LLMClient, LLMError
+from src.tasks import (
+    PYTHON_PLACEHOLDER,
+    Task,
+    TaskError,
+    format_workspace,
+    load_task,
+    materialize,
+    read_workspace,
+)
+
+DEFAULT_MAX_ITERATIONS = 5
+DEFAULT_TOKEN_CAP = 50_000
+DEFAULT_RUN_ROOT = REPO_ROOT / "results" / "runs"
+VERIFY_OUTPUT_LIMIT = 4_000
+CONTEXT_MODES = ("fresh", "persistent")
+
+SYSTEM_PROMPT = """You are an autonomous coding agent working inside a temporary workspace.
+
+Reply only with full-file replacement blocks in exactly this format:
+
+=== FILE: relative/path.py ===
+<the complete new contents of that file>
+=== END FILE ===
+
+Rules:
+- Write the ENTIRE file between the markers. Never send diffs, patches or snippets.
+- Use paths relative to the workspace root. Never use absolute paths or "..".
+- Never modify anything under tests/: those tests are the verifier.
+- Do not wrap blocks in markdown code fences.
+- You may create new files, but do not delete files.
+- If the tests already pass, reply with one short sentence and no file blocks.
+"""
+
+
+class StopReason(str, Enum):
+    SUCCESS = "success"
+    MAX_ITERATIONS = "max_iterations"
+    NO_PROGRESS = "no_progress"
+    TOKEN_CAP = "token_cap"
+    REQUEST_CAP = "request_cap"
+    ERROR = "error"
+
+
+class LoopConfigError(ValueError):
+    """Raised for invalid loop settings."""
+
+
+@dataclass(frozen=True)
+class RunConfig:
+    max_iterations: int = DEFAULT_MAX_ITERATIONS
+    token_cap: int | None = DEFAULT_TOKEN_CAP
+    max_requests: int | None = None
+    context_mode: str = "fresh"
+    no_progress_limit: int = 2
+    temperature: float = 0.0
+    max_tokens: int | None = None
+    verify_timeout_s: float | None = None
+    keep_workspace: bool = False
+    run_root: Path = DEFAULT_RUN_ROOT
+
+    def __post_init__(self) -> None:
+        if self.max_iterations < 1:
+            raise LoopConfigError("max_iterations must be >= 1")
+        if self.token_cap is not None and self.token_cap <= 0:
+            raise LoopConfigError("token_cap must be positive or None")
+        if self.max_requests is not None and self.max_requests < 1:
+            raise LoopConfigError("max_requests must be >= 1 or None")
+        if self.context_mode not in CONTEXT_MODES:
+            raise LoopConfigError(f"context_mode must be one of {CONTEXT_MODES}")
+        if self.no_progress_limit < 1:
+            raise LoopConfigError("no_progress_limit must be >= 1")
+        if self.verify_timeout_s is not None and self.verify_timeout_s <= 0:
+            raise LoopConfigError("verify_timeout_s must be positive or None")
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    passed: bool
+    output: str
+    duration_s: float
+    timed_out: bool = False
+
+
+@dataclass(frozen=True)
+class LoopState:
+    iteration: int
+    max_iterations: int
+    verify_passed: bool
+    repeated_failure: int
+    no_progress_limit: int
+    tokens_used: int
+    token_cap: int | None
+    requests_used: int
+    request_cap: int | None
+
+
+def decide_stop(state: LoopState) -> StopReason | None:
+    """Single source of truth for when a run ends (checked after every iteration)."""
+    if state.verify_passed:
+        return StopReason.SUCCESS
+    if state.iteration >= state.max_iterations:
+        return StopReason.MAX_ITERATIONS
+    if state.repeated_failure >= state.no_progress_limit:
+        return StopReason.NO_PROGRESS
+    if state.token_cap is not None and state.tokens_used >= state.token_cap:
+        return StopReason.TOKEN_CAP
+    if state.request_cap is not None and state.requests_used >= state.request_cap:
+        return StopReason.REQUEST_CAP
+    return None
+
+
+@dataclass(frozen=True)
+class IterationLog:
+    iteration: int
+    timestamp: str
+    prompt_chars: int
+    response_text: str
+    applied: tuple[str, ...]
+    rejected: tuple[str, ...]
+    verify: VerifyResult
+    prompt_tokens: int
+    completion_tokens: int
+    latency_s: float
+    attempts: int
+    stop_reason: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["applied"] = list(self.applied)
+        data["rejected"] = list(self.rejected)
+        return data
+
+
+@dataclass(frozen=True)
+class RunResult:
+    task: str
+    passed: bool
+    stop_reason: StopReason
+    iterations: int
+    prompt_tokens: int
+    completion_tokens: int
+    requests: int
+    wall_time_s: float
+    run_dir: Path
+    workspace: Path
+    workspace_kept: bool
+    baseline: VerifyResult
+    last_output: str
+    error: str | None = None
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+def run_verify(
+    task: Task,
+    workspace: Path,
+    *,
+    python: str = sys.executable,
+    timeout_s: float | None = None,
+) -> VerifyResult:
+    command = [python if part == PYTHON_PLACEHOLDER else part for part in task.verify]
+    limit = timeout_s if timeout_s is not None else task.timeout_s
+    # CPython decides whether a .pyc is stale from the source's mtime (whole
+    # seconds) and size. Two edits in the same second that keep the byte count
+    # identical (e.g. `a - b` -> `a + b`) would otherwise re-run old code.
+    _clear_bytecode_caches(workspace)
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    started = time.perf_counter()
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=limit,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        duration = time.perf_counter() - started
+        return VerifyResult(
+            passed=False,
+            output=f"verifier timed out after {limit:g}s",
+            duration_s=duration,
+            timed_out=True,
+        )
+    except OSError as exc:
+        duration = time.perf_counter() - started
+        return VerifyResult(passed=False, output=f"could not start verifier: {exc}", duration_s=duration)
+
+    output = (completed.stdout or "") + (completed.stderr or "")
+    return VerifyResult(
+        passed=completed.returncode == 0,
+        output=_clip_output(output.strip()),
+        duration_s=time.perf_counter() - started,
+    )
+
+
+def _clear_bytecode_caches(root: Path) -> None:
+    """Drop caches that could make the verifier run stale code."""
+    for cache in list(root.rglob("__pycache__")):
+        if cache.is_dir():
+            shutil.rmtree(cache, ignore_errors=True)
+    pytest_cache = root / ".pytest_cache"
+    if pytest_cache.exists():
+        shutil.rmtree(pytest_cache, ignore_errors=True)
+
+
+def _clip_output(output: str, limit: int = VERIFY_OUTPUT_LIMIT) -> str:
+    if len(output) <= limit:
+        return output
+    head = output[:1000]
+    tail = output[-(limit - 1000) :]
+    return f"{head}\n... [truncated] ...\n{tail}"
+
+
+def build_workspace_prompt(task: Task, workspace: Path, verify_output: str) -> str:
+    files = read_workspace(workspace)
+    return (
+        f"Task: {task.name}\n"
+        f"Goal: {task.goal}\n\n"
+        f"Files in the workspace:\n\n{format_workspace(files)}\n\n"
+        f"Verifier command: {' '.join(task.verify)}\n"
+        f"Verifier output:\n{verify_output or '(no output)'}\n"
+    )
+
+
+def build_feedback_prompt(
+    applied: Sequence[str],
+    rejected: Sequence[str],
+    verify_output: str,
+) -> str:
+    lines = ["Your previous reply was applied."]
+    if applied:
+        lines.append("Files written: " + ", ".join(applied))
+    else:
+        lines.append("No valid edit blocks were found in your previous reply.")
+    if rejected:
+        lines.append("Rejected edits:")
+        lines.extend(f"- {reason}" for reason in rejected)
+    lines.append("")
+    lines.append(f"Verifier output:\n{verify_output or '(no output)'}")
+    lines.append("")
+    lines.append("Fix the remaining failures. Repeat the complete content of every file you change.")
+    return "\n".join(lines)
+
+
+def run_task(
+    task: Task,
+    config: RunConfig,
+    *,
+    client: LLMClient,
+    on_iteration: Callable[[IterationLog], None] | None = None,
+) -> RunResult:
+    started = time.perf_counter()
+    run_id = _new_run_id(task.name)
+    run_dir = Path(config.run_root) / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    workspace_root = Path(tempfile.mkdtemp(prefix=f"loop-bench-{task.name}-"))
+    workspace = materialize(task, workspace_root)
+    baseline = run_verify(task, workspace, timeout_s=config.verify_timeout_s)
+
+    logs: list[IterationLog] = []
+    prompt_tokens = completion_tokens = requests_made = 0
+    previous_output = baseline.output
+    repeated_failure = 0
+    conversation: list[dict[str, str]] = []
+    stop_reason: StopReason | None = None
+    error: str | None = None
+    last_output = baseline.output
+
+    if baseline.passed:
+        stop_reason = StopReason.SUCCESS
+    else:
+        try:
+            for iteration in range(1, config.max_iterations + 1):
+                if config.context_mode == "persistent" and conversation:
+                    prompt_messages = conversation
+                else:
+                    conversation = [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": build_workspace_prompt(task, workspace, previous_output),
+                        },
+                    ]
+                    prompt_messages = conversation
+
+                prompt_chars = sum(len(message["content"]) for message in prompt_messages)
+                response = client.chat(
+                    prompt_messages,
+                    temperature=config.temperature,
+                    max_tokens=config.max_tokens,
+                )
+                prompt_tokens += response.prompt_tokens
+                completion_tokens += response.completion_tokens
+                requests_made += response.attempts
+
+                applied, rejected = parse_and_apply(workspace, response.text)
+                verify = run_verify(task, workspace, timeout_s=config.verify_timeout_s)
+                last_output = verify.output
+
+                if verify.output == previous_output:
+                    repeated_failure += 1
+                else:
+                    repeated_failure = 1
+                previous_output = verify.output
+
+                state = LoopState(
+                    iteration=iteration,
+                    max_iterations=config.max_iterations,
+                    verify_passed=verify.passed,
+                    repeated_failure=repeated_failure,
+                    no_progress_limit=config.no_progress_limit,
+                    tokens_used=prompt_tokens + completion_tokens,
+                    token_cap=config.token_cap,
+                    requests_used=requests_made,
+                    request_cap=config.max_requests,
+                )
+                stop_reason = decide_stop(state)
+
+                log = IterationLog(
+                    iteration=iteration,
+                    timestamp=_now_iso(),
+                    prompt_chars=prompt_chars,
+                    response_text=response.text,
+                    applied=tuple(applied),
+                    rejected=tuple(rejected),
+                    verify=verify,
+                    prompt_tokens=response.prompt_tokens,
+                    completion_tokens=response.completion_tokens,
+                    latency_s=round(response.latency_s, 3),
+                    attempts=response.attempts,
+                    stop_reason=stop_reason.value if stop_reason else None,
+                )
+                logs.append(log)
+                _append_jsonl(run_dir / "iterations.jsonl", log.to_dict())
+                if on_iteration is not None:
+                    on_iteration(log)
+
+                if config.context_mode == "persistent":
+                    conversation.append({"role": "assistant", "content": response.text})
+                    conversation.append(
+                        {
+                            "role": "user",
+                            "content": build_feedback_prompt(applied, rejected, verify.output),
+                        }
+                    )
+
+                if stop_reason is not None:
+                    break
+        except (DailyCapExceeded, LLMError) as exc:
+            stop_reason = StopReason.ERROR
+            error = f"{type(exc).__name__}: {exc}"
+
+    passed = stop_reason is StopReason.SUCCESS
+    workspace_kept = config.keep_workspace or not passed
+    if not workspace_kept:
+        shutil.rmtree(workspace_root, ignore_errors=True)
+
+    result = RunResult(
+        task=task.name,
+        passed=passed,
+        stop_reason=stop_reason or StopReason.MAX_ITERATIONS,
+        iterations=len(logs),
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        requests=requests_made,
+        wall_time_s=round(time.perf_counter() - started, 3),
+        run_dir=run_dir,
+        workspace=workspace,
+        workspace_kept=workspace_kept,
+        baseline=baseline,
+        last_output=last_output,
+        error=error,
+    )
+    _write_summary(run_dir, task, config, client, result, run_id)
+    return result
+
+
+def _write_summary(
+    run_dir: Path,
+    task: Task,
+    config: RunConfig,
+    client: LLMClient,
+    result: RunResult,
+    run_id: str,
+) -> None:
+    summary = {
+        "run_id": run_id,
+        "task": task.name,
+        "goal": task.goal,
+        "provider": getattr(getattr(client, "settings", None), "provider", "unknown"),
+        "model": getattr(getattr(client, "settings", None), "model", "unknown"),
+        "context_mode": config.context_mode,
+        "config": _jsonable(asdict(config)),
+        "baseline": {
+            "passed": result.baseline.passed,
+            "duration_s": round(result.baseline.duration_s, 3),
+            "output": result.baseline.output,
+        },
+        "result": {
+            "passed": result.passed,
+            "stop_reason": result.stop_reason.value,
+            "iterations": result.iterations,
+            "prompt_tokens": result.prompt_tokens,
+            "completion_tokens": result.completion_tokens,
+            "total_tokens": result.total_tokens,
+            "requests": result.requests,
+            "wall_time_s": result.wall_time_s,
+            "error": result.error,
+        },
+        "workspace": str(result.workspace),
+        "workspace_kept": result.workspace_kept,
+        "last_output": result.last_output,
+        "finished_at": _now_iso(),
+    }
+    (run_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {key: _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return value
+
+
+def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(_jsonable(record), ensure_ascii=False) + "\n")
+
+
+def _new_run_id(task_name: str) -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return f"{task_name}-{stamp}-{uuid.uuid4().hex[:6]}"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the agent loop on one benchmark task.")
+    parser.add_argument("task", type=Path, help="task folder, e.g. tasks/textstats")
+    parser.add_argument("--max-iterations", type=int, default=DEFAULT_MAX_ITERATIONS)
+    parser.add_argument("--token-cap", type=int, default=DEFAULT_TOKEN_CAP, help="0 disables the cap")
+    parser.add_argument("--max-requests", type=int, default=None)
+    parser.add_argument("--context", choices=CONTEXT_MODES, default="fresh")
+    parser.add_argument("--no-progress-limit", type=int, default=2)
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--max-tokens", type=int, default=None)
+    parser.add_argument("--verify-timeout", type=float, default=None)
+    parser.add_argument("--keep-temp", action="store_true", help="keep the workspace even on success")
+    parser.add_argument("--results-dir", type=Path, default=DEFAULT_RUN_ROOT)
+    args = parser.parse_args(argv)
+
+    try:
+        task = load_task(args.task)
+    except TaskError as exc:
+        print(f"task error: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        config = RunConfig(
+            max_iterations=args.max_iterations,
+            token_cap=args.token_cap or None,
+            max_requests=args.max_requests,
+            context_mode=args.context,
+            no_progress_limit=args.no_progress_limit,
+            temperature=args.temperature,
+            max_tokens=args.max_tokens,
+            verify_timeout_s=args.verify_timeout,
+            keep_workspace=args.keep_temp,
+            run_root=args.results_dir,
+        )
+    except LoopConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        client = LLMClient.from_env()
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"task={task.name} provider={client.settings.provider} model={client.settings.model}")
+    print(f"max_iterations={config.max_iterations} context={config.context_mode}")
+
+    result = run_task(task, config, client=client, on_iteration=_print_iteration)
+
+    print(f"stop_reason={result.stop_reason.value} iterations={result.iterations}")
+    print(
+        f"tokens in/out/total={result.prompt_tokens}/{result.completion_tokens}/"
+        f"{result.total_tokens} requests={result.requests} wall={result.wall_time_s:.2f}s"
+    )
+    print(f"run_dir={result.run_dir}")
+    if result.workspace_kept:
+        print(f"workspace={result.workspace}")
+    if result.error:
+        print(f"error: {result.error}", file=sys.stderr)
+        return 3 if "DailyCapExceeded" in result.error else 1
+    return 0 if result.passed else 1
+
+
+def _print_iteration(log: IterationLog) -> None:
+    verdict = "pass" if log.verify.passed else "fail"
+    print(
+        f"[{log.iteration}] applied={len(log.applied)} rejected={len(log.rejected)} "
+        f"verify={verdict} ({log.verify.duration_s:.2f}s) tokens={log.prompt_tokens + log.completion_tokens}"
+    )
+    if log.rejected:
+        for reason in log.rejected:
+            print(f"    rejected: {reason}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
