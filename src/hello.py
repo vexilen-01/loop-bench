@@ -61,6 +61,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(f"provider={client.settings.provider} model={client.settings.model}")
     print(f"backend={getattr(client.backend, 'name', 'unknown')}")
+    print(
+        f"daily_cap={client.settings.daily_request_cap} "
+        f"(from {client.settings.daily_request_cap_source})"
+    )
 
     try:
         response = client.chat(

@@ -524,6 +524,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(f"task={task.name} provider={client.settings.provider} model={client.settings.model}")
     print(f"max_iterations={config.max_iterations} context={config.context_mode}")
+    print(
+        f"daily_cap={client.settings.daily_request_cap} "
+        f"(from {client.settings.daily_request_cap_source})"
+    )
 
     result = run_task(task, config, client=client, on_iteration=_print_iteration)
 

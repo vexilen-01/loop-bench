@@ -70,6 +70,22 @@ def test_corrupt_state_file_is_ignored(tmp_path: Path) -> None:
     assert counter.reserve("gemini") == 1
 
 
+def test_each_provider_has_its_own_counter_and_cap(tmp_path: Path) -> None:
+    path = tmp_path / "requests.json"
+    gemini = DailyRequestCounter(path, cap=20)
+    groq = DailyRequestCounter(path, cap=200)
+
+    for _ in range(20):
+        gemini.reserve("gemini")
+    with pytest.raises(DailyCapExceeded):
+        gemini.reserve("gemini")
+
+    assert groq.remaining("groq") == 200
+    assert groq.reserve("groq") == 1
+    assert gemini.used("gemini") == 20
+    assert groq.used("groq") == 1
+
+
 def test_mark_exhausted_blocks_further_requests_for_the_day(tmp_path: Path) -> None:
     path = tmp_path / "requests.json"
     counter = DailyRequestCounter(path, cap=200, clock=lambda: date(2026, 11, 3))

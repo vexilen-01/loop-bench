@@ -14,7 +14,6 @@ from typing import Mapping
 from dotenv import load_dotenv
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DAILY_REQUEST_CAP = 200
 DEFAULT_PROVIDER = "gemini"
 
 
@@ -25,6 +24,7 @@ class ProviderSpec:
     name: str
     base_url: str
     api_key_env: str
+    default_daily_cap: int
 
 
 PROVIDERS: dict[str, ProviderSpec] = {
@@ -32,16 +32,20 @@ PROVIDERS: dict[str, ProviderSpec] = {
         name="gemini",
         base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
         api_key_env="GEMINI_API_KEY",
+        # Free tier for small Gemini models is commonly 20 requests/day.
+        default_daily_cap=20,
     ),
     "groq": ProviderSpec(
         name="groq",
         base_url="https://api.groq.com/openai/v1",
         api_key_env="GROQ_API_KEY",
+        default_daily_cap=200,
     ),
     "openrouter": ProviderSpec(
         name="openrouter",
         base_url="https://openrouter.ai/api/v1",
         api_key_env="OPENROUTER_API_KEY",
+        default_daily_cap=200,
     ),
 }
 
@@ -56,7 +60,8 @@ class Settings:
     model: str
     api_key: str
     base_url: str
-    daily_request_cap: int = DEFAULT_DAILY_REQUEST_CAP
+    daily_request_cap: int
+    daily_request_cap_source: str = "provider default"
 
 
 def load_env(dotenv_path: Path | None = None) -> None:
@@ -88,22 +93,33 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             "Add it to your .env file; it is never logged."
         )
 
+    cap, cap_source = resolve_daily_cap(spec, source)
+
     return Settings(
         provider=provider_name,
         model=model,
         api_key=api_key,
         base_url=spec.base_url,
-        daily_request_cap=_parse_cap(source.get("DAILY_REQUEST_CAP")),
+        daily_request_cap=cap,
+        daily_request_cap_source=cap_source,
     )
 
 
-def _parse_cap(raw: str | None) -> int:
-    if raw is None or not raw.strip():
-        return DEFAULT_DAILY_REQUEST_CAP
+def resolve_daily_cap(spec: ProviderSpec, env: Mapping[str, str]) -> tuple[int, str]:
+    """Per-provider cap: `<PROVIDER>_DAILY_REQUEST_CAP` > `DAILY_REQUEST_CAP` > default."""
+    specific = f"{spec.name.upper()}_DAILY_REQUEST_CAP"
+    for name in (specific, "DAILY_REQUEST_CAP"):
+        raw = env.get(name)
+        if raw is not None and raw.strip():
+            return _parse_cap(raw, name), name
+    return spec.default_daily_cap, f"{spec.name} default"
+
+
+def _parse_cap(raw: str, name: str) -> int:
     try:
         cap = int(raw)
     except ValueError as exc:
-        raise ConfigError(f"DAILY_REQUEST_CAP must be an integer, got {raw!r}.") from exc
+        raise ConfigError(f"{name} must be an integer, got {raw!r}.") from exc
     if cap <= 0:
-        raise ConfigError(f"DAILY_REQUEST_CAP must be positive, got {cap}.")
+        raise ConfigError(f"{name} must be positive, got {cap}.")
     return cap
