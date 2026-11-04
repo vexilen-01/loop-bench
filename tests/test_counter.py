@@ -176,6 +176,23 @@ def test_negative_token_counts_are_clamped(tmp_path: Path) -> None:
     assert tracker.usage("gemini").total_tokens == 0
 
 
+def test_last_request_time_is_persisted_per_provider(tmp_path: Path) -> None:
+    path = tmp_path / "requests.json"
+    tracker = DailyUsageTracker(
+        path, request_cap=10, clock=lambda: date(2026, 11, 3), timestamp=lambda: 1000.0
+    )
+    tracker.reserve_request("gemini")
+
+    assert tracker.last_request_at("gemini") == 1000.0
+    assert tracker.last_request_at("groq") == 0.0
+
+    reopened = DailyUsageTracker(path, request_cap=10, clock=lambda: date(2026, 11, 3))
+    assert reopened.last_request_at("gemini") == 1000.0
+
+    tomorrow = DailyUsageTracker(path, request_cap=10, clock=lambda: date(2026, 11, 4))
+    assert tomorrow.last_request_at("gemini") == 0.0
+
+
 def test_legacy_request_count_schema_is_migrated(tmp_path: Path) -> None:
     """The file used to store `provider: <int>`; old caches must still be readable."""
     path = tmp_path / "requests.json"
@@ -190,10 +207,13 @@ def test_legacy_request_count_schema_is_migrated(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    tracker = DailyUsageTracker(path, request_cap=200, clock=lambda: date(2026, 11, 3))
+    tracker = DailyUsageTracker(
+        path, request_cap=200, clock=lambda: date(2026, 11, 3), timestamp=lambda: 55.0
+    )
 
     assert tracker.usage("gemini").requests == 17
     assert tracker.usage("gemini").total_tokens == 0
+    assert tracker.usage("gemini").last_request_at == 0.0
     assert tracker.is_blocked("gemini")
     assert tracker.usage("groq").requests == 3
 
@@ -203,4 +223,5 @@ def test_legacy_request_count_schema_is_migrated(tmp_path: Path) -> None:
         "requests": 3,
         "prompt_tokens": 10,
         "completion_tokens": 5,
+        "last_request_at": 0.0,
     }

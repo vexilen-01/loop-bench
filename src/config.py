@@ -26,6 +26,7 @@ class ProviderSpec:
     api_key_env: str
     default_daily_cap: int
     default_daily_token_cap: int
+    default_requests_per_minute: int | None = None
 
 
 PROVIDERS: dict[str, ProviderSpec] = {
@@ -68,6 +69,13 @@ class Settings:
     daily_request_cap_source: str = "provider default"
     daily_token_cap: int | None = None
     daily_token_cap_source: str = "provider default"
+    requests_per_minute: int | None = None
+    requests_per_minute_source: str = "provider default"
+
+    @property
+    def min_interval_s(self) -> float:
+        """Seconds to leave between HTTP attempts, derived from the RPM limit."""
+        return 60.0 / self.requests_per_minute if self.requests_per_minute else 0.0
 
 
 def load_env(dotenv_path: Path | None = None) -> None:
@@ -101,6 +109,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     cap, cap_source = resolve_daily_cap(spec, source)
     token_cap, token_cap_source = resolve_daily_token_cap(spec, source)
+    rpm, rpm_source = resolve_requests_per_minute(spec, source)
 
     return Settings(
         provider=provider_name,
@@ -111,6 +120,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         daily_request_cap_source=cap_source,
         daily_token_cap=token_cap,
         daily_token_cap_source=token_cap_source,
+        requests_per_minute=rpm,
+        requests_per_minute_source=rpm_source,
     )
 
 
@@ -132,6 +143,16 @@ def resolve_daily_token_cap(spec: ProviderSpec, env: Mapping[str, str]) -> tuple
         if raw is not None and raw.strip():
             return _parse_cap(raw, name, allow_zero=True) or None, name
     return spec.default_daily_token_cap, f"{spec.name} default"
+
+
+def resolve_requests_per_minute(spec: ProviderSpec, env: Mapping[str, str]) -> tuple[int | None, str]:
+    """Client-side pacing: `<PROVIDER>_REQUESTS_PER_MINUTE` > `REQUESTS_PER_MINUTE` > off."""
+    specific = f"{spec.name.upper()}_REQUESTS_PER_MINUTE"
+    for name in (specific, "REQUESTS_PER_MINUTE"):
+        raw = env.get(name)
+        if raw is not None and raw.strip():
+            return _parse_cap(raw, name, allow_zero=True) or None, name
+    return spec.default_requests_per_minute, f"{spec.name} default"
 
 
 def _parse_cap(raw: str, name: str, *, allow_zero: bool = False) -> int:

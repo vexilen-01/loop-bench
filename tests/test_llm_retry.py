@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -58,10 +59,13 @@ def make_client(
     *,
     cap: int = 200,
     token_cap: int | None = None,
+    rpm: int | None = None,
     max_attempts: int = 5,
     tracker: DailyUsageTracker | None = None,
     tmp_path: Path | None = None,
+    wall_clock=None,
 ) -> tuple[LLMClient, list[float]]:
+    wall_clock = wall_clock or (lambda: 10_000.0)
     settings = Settings(
         provider="gemini",
         model="test-model",
@@ -69,16 +73,23 @@ def make_client(
         base_url="http://example.invalid/v1",
         daily_request_cap=cap,
         daily_token_cap=token_cap,
+        requests_per_minute=rpm,
     )
     if tracker is None:
         assert tmp_path is not None
-        tracker = tracker_at(tmp_path, cap=cap, token_cap=token_cap)
+        tracker = DailyUsageTracker(
+            tmp_path / "requests.json",
+            request_cap=cap,
+            token_cap=token_cap,
+            timestamp=wall_clock,
+        )
     slept: list[float] = []
     client = LLMClient(
         settings,
         backend=backend,
         tracker=tracker,
         sleep=slept.append,
+        wall_clock=wall_clock,
         max_attempts=max_attempts,
         base_delay=2.0,
         max_delay=60.0,
@@ -231,6 +242,66 @@ def test_retries_consume_the_daily_budget(tmp_path: Path) -> None:
     client.chat([{"role": "user", "content": "hi"}])
 
     assert tracker.usage("gemini").requests == 2
+
+
+def test_pacing_waits_between_requests(tmp_path: Path) -> None:
+    """At 60 rpm, a request 0.4s after the previous one waits another 0.6s."""
+    path = tmp_path / "requests.json"
+    tracker = DailyUsageTracker(
+        path, request_cap=10, timestamp=lambda: 100.0, clock=lambda: date(2026, 11, 3)
+    )
+    tracker.reserve_request("gemini")
+    backend = ScriptedBackend(ChatResult("ok"))
+    client, slept = make_client(
+        backend, tracker=tracker, rpm=60, wall_clock=lambda: 100.4
+    )
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    assert slept == [pytest.approx(0.6)]
+    assert client.throttle_waits == [pytest.approx(0.6)]
+    assert client.min_interval_s == 1.0
+
+
+def test_no_pacing_without_an_rpm_limit(tmp_path: Path) -> None:
+    tracker = DailyUsageTracker(
+        tmp_path / "requests.json", request_cap=10, timestamp=lambda: 100.0
+    )
+    tracker.reserve_request("gemini")
+    backend = ScriptedBackend(ChatResult("ok"))
+    client, slept = make_client(backend, tracker=tracker, wall_clock=lambda: 100.0)
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    assert slept == []
+    assert client.min_interval_s == 0.0
+
+
+def test_pacing_applies_before_every_retry_attempt(tmp_path: Path) -> None:
+    backend = ScriptedBackend(FakeHTTPError(503), ChatResult("ok"))
+    client, slept = make_client(backend, rpm=60, tmp_path=tmp_path)
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    # first attempt: no previous request, so only the 2s backoff
+    # second attempt: a request was just recorded, so the 1s pacing gap applies too
+    assert slept == [2.0, pytest.approx(1.0)]
+    assert client.delays == [2.0]
+    assert client.throttle_waits == [pytest.approx(1.0)]
+
+
+def test_rpm_comes_from_settings_when_not_overridden(tmp_path: Path) -> None:
+    backend = ScriptedBackend(ChatResult("ok"))
+    client, _ = make_client(backend, rpm=30, tmp_path=tmp_path)
+
+    assert client.requests_per_minute == 30
+    assert client.min_interval_s == 2.0
+
+
+def test_invalid_rpm_is_rejected(tmp_path: Path) -> None:
+    backend = ScriptedBackend(ChatResult("ok"))
+    with pytest.raises(ValueError, match="requests_per_minute"):
+        make_client(backend, rpm=0, tmp_path=tmp_path)
 
 
 def test_daily_quota_429_is_not_retried(tmp_path: Path) -> None:

@@ -129,6 +129,7 @@ class Usage:
     requests: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    last_request_at: float = 0.0
 
     @property
     def total_tokens(self) -> int:
@@ -159,14 +160,20 @@ class DailyUsageTracker:
         request_cap: int,
         token_cap: int | None = None,
         clock: Callable[[], date] = date.today,
+        timestamp: Callable[[], float] = time.time,
     ) -> None:
         self.path = Path(path) if path is not None else DEFAULT_COUNTER_PATH
         self.request_cap = request_cap
         self.token_cap = token_cap
         self._clock = clock
+        self._timestamp = timestamp
 
     def usage(self, provider: str) -> Usage:
         return self._read().providers.get(provider, Usage())
+
+    def last_request_at(self, provider: str) -> float:
+        """Wall-clock time of the provider's last counted attempt (0 if none today)."""
+        return self.usage(provider).last_request_at
 
     def remaining_requests(self, provider: str) -> int:
         return max(0, self.request_cap - self.usage(provider).requests)
@@ -212,7 +219,9 @@ class DailyUsageTracker:
                 "used today. Raise the provider's request cap or resume tomorrow."
             )
         state.providers[provider] = replace(
-            state.providers.get(provider, Usage()), requests=used + 1
+            state.providers.get(provider, Usage()),
+            requests=used + 1,
+            last_request_at=self._timestamp(),
         )
         self._write(state)
         return used + 1
@@ -256,6 +265,7 @@ class DailyUsageTracker:
                     "requests": usage.requests,
                     "prompt_tokens": usage.prompt_tokens,
                     "completion_tokens": usage.completion_tokens,
+                    "last_request_at": usage.last_request_at,
                 }
                 for name, usage in state.providers.items()
             },
@@ -272,6 +282,7 @@ def _parse_usage(value: object) -> Usage:
             requests=int(value.get("requests", 0) or 0),
             prompt_tokens=int(value.get("prompt_tokens", 0) or 0),
             completion_tokens=int(value.get("completion_tokens", 0) or 0),
+            last_request_at=float(value.get("last_request_at", 0.0) or 0.0),
         )
     # legacy schema: the provider value was a bare request count
     return Usage(requests=int(value or 0))
@@ -344,6 +355,8 @@ class LLMClient:
         backend: ChatBackend | None = None,
         tracker: DailyUsageTracker | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        wall_clock: Callable[[], float] = time.time,
+        requests_per_minute: int | None = None,
         max_attempts: int = 5,
         base_delay: float = 2.0,
         max_delay: float = 60.0,
@@ -352,12 +365,18 @@ class LLMClient:
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
+        rpm = requests_per_minute if requests_per_minute is not None else settings.requests_per_minute
+        if rpm is not None and rpm < 1:
+            raise ValueError("requests_per_minute must be >= 1 or None")
         self.settings = settings
         self.backend = backend or OpenAICompatBackend(settings.api_key, settings.base_url)
         self.tracker = tracker or DailyUsageTracker(
             request_cap=settings.daily_request_cap,
             token_cap=settings.daily_token_cap,
         )
+        self.requests_per_minute = rpm
+        self.min_interval_s = 60.0 / rpm if rpm else 0.0
+        self._wall_clock = wall_clock
         self._sleep = sleep
         self._rng = rng
         self.max_attempts = max_attempts
@@ -365,6 +384,7 @@ class LLMClient:
         self.max_delay = max_delay
         self.jitter = jitter
         self.delays: list[float] = []
+        self.throttle_waits: list[float] = []
 
     @classmethod
     def from_env(cls, dotenv_path: Path | None = None, **kwargs: object) -> "LLMClient":
@@ -388,6 +408,7 @@ class LLMClient:
         for attempt in range(1, self.max_attempts + 1):
             # Token budget first: never count a request we are not going to send.
             self.tracker.ensure_token_budget(self.provider)
+            self._wait_for_slot()
             self.tracker.reserve_request(self.provider)
             try:
                 result = self.backend.chat(
@@ -430,6 +451,22 @@ class LLMClient:
             )
 
         raise LLMError(f"Request failed: {last_error}")
+
+    def _wait_for_slot(self) -> None:
+        """Leave at least `min_interval_s` between HTTP attempts.
+
+        Persisted timestamps make the pacing hold across separate processes, so a
+        batch of tasks cannot burst through a per-minute free-tier limit.
+        """
+        if self.min_interval_s <= 0:
+            return
+        last = self.tracker.last_request_at(self.provider)
+        if last <= 0:
+            return
+        remaining = last + self.min_interval_s - self._wall_clock()
+        if remaining > 0:
+            self.throttle_waits.append(remaining)
+            self._sleep(remaining)
 
     def _delay_for(self, attempt: int, exc: BaseException) -> float:
         delay = min(self.max_delay, self.base_delay * (2 ** (attempt - 1)))

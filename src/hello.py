@@ -48,16 +48,22 @@ def build_record(client: LLMClient, prompt: str, response) -> dict[str, Any]:  #
     }
 
 
+def _rpm_arg(value: int | None) -> int | None:
+    """`--rpm 0` means "no client-side pacing"."""
+    return value or None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Send one prompt to the configured provider.")
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-tokens", type=int, default=None)
+    parser.add_argument("--rpm", type=int, default=None, help="requests/minute pacing; 0 disables")
     parser.add_argument("--log", type=Path, default=DEFAULT_LOG_PATH)
     args = parser.parse_args(argv)
 
     try:
-        client = LLMClient.from_env()
+        client = LLMClient.from_env(requests_per_minute=_rpm_arg(args.rpm))
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
@@ -68,7 +74,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"daily_cap={client.settings.daily_request_cap} "
         f"(from {client.settings.daily_request_cap_source}) "
         f"daily_token_cap={_format_token_cap(client)} "
-        f"(from {client.settings.daily_token_cap_source})"
+        f"(from {client.settings.daily_token_cap_source}) "
+        f"rpm={client.requests_per_minute or 'off'}"
     )
 
     try:

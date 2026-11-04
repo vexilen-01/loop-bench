@@ -528,6 +528,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--verify-timeout", type=float, default=None)
+    parser.add_argument("--rpm", type=int, default=None, help="requests/minute pacing; 0 disables")
     parser.add_argument("--keep-temp", action="store_true", help="keep the workspace even on success")
     parser.add_argument("--results-dir", type=Path, default=DEFAULT_RUN_ROOT)
     args = parser.parse_args(argv)
@@ -556,7 +557,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        client = LLMClient.from_env()
+        client = LLMClient.from_env(requests_per_minute=args.rpm or None)
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
@@ -567,7 +568,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"daily_cap={client.settings.daily_request_cap} "
         f"(from {client.settings.daily_request_cap_source}) "
         f"daily_token_cap={client.settings.daily_token_cap} "
-        f"(from {client.settings.daily_token_cap_source})"
+        f"(from {client.settings.daily_token_cap_source}) "
+        f"rpm={client.requests_per_minute or 'off'}"
     )
 
     result = run_task(task, config, client=client, on_iteration=_print_iteration)

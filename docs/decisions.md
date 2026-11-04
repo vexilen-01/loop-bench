@@ -38,6 +38,15 @@ run only (already existed), which says nothing about the provider's daily allowa
 the batch runner can pause instead of marking a task as failed. / A budget stop is not a task result.
 / Alternative: let the run fail as a normal model error, which would poison per-task statistics.
 
+**Client-side pacing is derived from a per-minute limit and persisted per provider.** Setting
+`<PROVIDER>_REQUESTS_PER_MINUTE` (or `REQUESTS_PER_MINUTE`) leaves `60 / rpm` seconds between HTTP
+attempts; the timestamp of the last counted attempt lives in the same usage file, so the gap holds
+across separate processes, not just inside one Python run. Off by default and `0` disables it. /
+Free tiers limit bursts as well as days, and a 30-task batch would otherwise hit an RPM 429 that
+retry/backoff itself cannot avoid; persisting the timestamp means ten separate `python -m src.loop`
+invocations are paced as one workload. / Alternative: sleep a fixed delay inside the batch process,
+which does nothing when the user runs tasks one at a time and resets on every process start.
+
 **Count every HTTP attempt, including retries.** / Retries are what actually consume free-tier
 quota, so counting logical calls would flatter the results. The count only matches reality because
 SDK-level retries are disabled (see below). / Alternative: count completed requests only.

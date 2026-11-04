@@ -164,3 +164,46 @@ def test_invalid_token_cap_is_rejected() -> None:
 
     with pytest.raises(ConfigError, match="DAILY_TOKEN_CAP"):
         load_settings(base_env(DAILY_TOKEN_CAP="-5"))
+
+
+def test_pacing_is_off_by_default() -> None:
+    settings = load_settings(base_env())
+
+    assert settings.requests_per_minute is None
+    assert settings.min_interval_s == 0.0
+
+
+def test_global_rpm_sets_the_pacing_interval() -> None:
+    settings = load_settings(base_env(REQUESTS_PER_MINUTE="60"))
+
+    assert settings.requests_per_minute == 60
+    assert settings.requests_per_minute_source == "REQUESTS_PER_MINUTE"
+    assert settings.min_interval_s == 1.0
+
+
+def test_provider_specific_rpm_beats_the_global_one() -> None:
+    settings = load_settings(
+        base_env(
+            PROVIDER="groq",
+            GROQ_API_KEY="key",
+            REQUESTS_PER_MINUTE="60",
+            GROQ_REQUESTS_PER_MINUTE="30",
+        )
+    )
+
+    assert settings.requests_per_minute == 30
+    assert settings.requests_per_minute_source == "GROQ_REQUESTS_PER_MINUTE"
+
+
+def test_zero_rpm_disables_pacing() -> None:
+    settings = load_settings(base_env(GEMINI_REQUESTS_PER_MINUTE="0"))
+
+    assert settings.requests_per_minute is None
+
+
+def test_invalid_rpm_is_rejected() -> None:
+    with pytest.raises(ConfigError, match="REQUESTS_PER_MINUTE"):
+        load_settings(base_env(REQUESTS_PER_MINUTE="fast"))
+
+    with pytest.raises(ConfigError, match="REQUESTS_PER_MINUTE"):
+        load_settings(base_env(REQUESTS_PER_MINUTE="-1"))
