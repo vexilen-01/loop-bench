@@ -26,17 +26,20 @@ from src.config import REPO_ROOT, ConfigError
 from src.edits import parse_and_apply
 from src.llm import BudgetExceeded, LLMClient, LLMError
 from src.tasks import (
+    MAX_WORKSPACE_CHARS,
+    MAX_WORKSPACE_FILES,
     PYTHON_PLACEHOLDER,
     Task,
     TaskError,
     format_workspace,
     load_task,
     materialize,
-    read_workspace,
+    scan_workspace,
 )
 
 DEFAULT_MAX_ITERATIONS = 5
 DEFAULT_TOKEN_CAP = 50_000
+DEFAULT_MAX_PROMPT_CHARS = 24_000
 DEFAULT_RUN_ROOT = REPO_ROOT / "results" / "runs"
 VERIFY_OUTPUT_LIMIT = 4_000
 CONTEXT_MODES = ("fresh", "persistent")
@@ -81,6 +84,7 @@ class RunConfig:
     no_progress_limit: int = 2
     temperature: float = 0.0
     max_tokens: int | None = None
+    max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS
     verify_timeout_s: float | None = None
     keep_workspace: bool = False
     run_root: Path = DEFAULT_RUN_ROOT
@@ -96,6 +100,8 @@ class RunConfig:
             raise LoopConfigError(f"context_mode must be one of {CONTEXT_MODES}")
         if self.no_progress_limit < 1:
             raise LoopConfigError("no_progress_limit must be >= 1")
+        if self.max_prompt_chars < 800:
+            raise LoopConfigError("max_prompt_chars must be >= 800")
         if self.verify_timeout_s is not None and self.verify_timeout_s <= 0:
             raise LoopConfigError("verify_timeout_s must be positive or None")
 
@@ -257,15 +263,108 @@ def normalize_output(output: str) -> str:
     return " ".join(cleaned.split())
 
 
-def build_workspace_prompt(task: Task, workspace: Path, verify_output: str) -> str:
-    files = read_workspace(workspace)
-    return (
-        f"Task: {task.name}\n"
-        f"Goal: {task.goal}\n\n"
-        f"Files in the workspace:\n\n{format_workspace(files)}\n\n"
-        f"Verifier command: {' '.join(task.verify)}\n"
-        f"Verifier output:\n{verify_output or '(no output)'}\n"
+MIN_VERIFIER_CHARS = 200
+PROMPT_TRUNCATION_MARKER = "\n...[truncated]...\n"
+
+
+class PromptBudgetExceeded(RuntimeError):
+    """The task's files cannot fit in the configured prompt budget.
+
+    Refusing is deliberate: the model is asked for full-file replacements, so a
+    half-copied file in the prompt would come back as a corrupted edit.
+    """
+
+
+def clip_text(text: str, limit: int) -> str:
+    """Shorten free-form text from the middle, keeping the head and the tail."""
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    if limit <= len(PROMPT_TRUNCATION_MARKER) + 20:
+        return text[:limit]
+    head = (limit - len(PROMPT_TRUNCATION_MARKER)) // 3
+    tail = limit - len(PROMPT_TRUNCATION_MARKER) - head
+    return text[:head] + PROMPT_TRUNCATION_MARKER + text[-tail:]
+
+
+def build_workspace_prompt(
+    task: Task,
+    workspace: Path,
+    verify_output: str,
+    *,
+    max_chars: int | None = None,
+) -> str:
+    """Render the task, its files and the verifier output within a char budget.
+
+    Files are included whole. If they cannot fit, `PromptBudgetExceeded` is raised
+    instead of dropping or cutting a file. The verifier output is not a file, so it
+    may be clipped (head and tail) to use whatever room is left.
+    """
+    preamble = f"Task: {task.name}\nGoal: {task.goal}\n\nFiles in the workspace:"
+    suffix = f"Verifier command: {' '.join(task.verify)}\nVerifier output:\n"
+    files, too_many = scan_workspace(
+        workspace, max_files=MAX_WORKSPACE_FILES, max_chars=10**12
     )
+    files_text = format_workspace(files)
+    files_chars = len(files_text)
+
+    if max_chars is None:
+        total = len(preamble) + len(files_text) + len(suffix) + len(verify_output) + 4
+        if too_many or total > MAX_WORKSPACE_CHARS:
+            raise PromptBudgetExceeded(
+                f"task {task.name!r} does not fit the default workspace limits "
+                f"({MAX_WORKSPACE_FILES} files / {MAX_WORKSPACE_CHARS} chars); "
+                "pass an explicit max_chars."
+            )
+        return "\n\n".join([preamble, files_text, suffix + (verify_output or "(no output)")])
+
+    fixed = len(preamble) + len(suffix) + 4  # two "\n\n" separators
+    file_room = max_chars - fixed
+    if too_many or files_chars + MIN_VERIFIER_CHARS > file_room:
+        raise PromptBudgetExceeded(
+            f"task {task.name!r} needs {files_chars + fixed} prompt characters for "
+            f"its files alone, leaving less than {MIN_VERIFIER_CHARS} for the "
+            f"verifier output, but max_prompt_chars={max_chars}. Raise "
+            "--max-prompt-chars or make the task smaller."
+        )
+
+    output_room = file_room - files_chars
+    output = clip_text(verify_output or "(no output)", output_room)
+    prompt = "\n\n".join([preamble, files_text, suffix + output])
+    if len(prompt) > max_chars:  # defensive: the accounting above must hold
+        raise PromptBudgetExceeded(
+            f"task {task.name!r} produced a {len(prompt)}-character prompt with "
+            f"max_prompt_chars={max_chars}."
+        )
+    return prompt
+
+
+def trim_conversation(
+    conversation: Sequence[dict[str, str]], max_chars: int
+) -> list[dict[str, str]]:
+    """Keep the system message and the newest turns within the prompt budget.
+
+    Only `persistent` conversations grow, and an unbounded transcript would make
+    token use depend on iteration count instead of task difficulty. Messages are
+    never cut: the newest turn (which carries the latest verifier output) is always
+    kept whole, even if that alone exceeds the budget.
+    """
+    if len(conversation) <= 2:
+        return list(conversation)
+    system = conversation[0]
+    used = len(system["content"])
+    kept: list[dict[str, str]] = []
+    for message in reversed(conversation[1:]):
+        size = len(message["content"])
+        if kept and used + size > max_chars:
+            break
+        kept.append(message)
+        used += size
+    kept.reverse()
+    if kept and kept[0]["role"] == "assistant":
+        kept.pop(0)  # never start a conversation with a half-remembered answer
+    return [system, *kept]
 
 
 def build_feedback_prompt(
@@ -326,7 +425,14 @@ def run_task(
                         {"role": "system", "content": SYSTEM_PROMPT},
                         {
                             "role": "user",
-                            "content": build_workspace_prompt(task, workspace, previous_output),
+                            "content": build_workspace_prompt(
+                                task,
+                                workspace,
+                                previous_output,
+                                max_chars=max(
+                                    200, config.max_prompt_chars - len(SYSTEM_PROMPT)
+                                ),
+                            ),
                         },
                     ]
                     prompt_messages = conversation
@@ -391,12 +497,19 @@ def run_task(
                             "content": build_feedback_prompt(applied, rejected, verify.output),
                         }
                     )
+                    conversation = trim_conversation(
+                        conversation, config.max_prompt_chars
+                    )
 
                 if stop_reason is not None:
                     break
         except BudgetExceeded as exc:
             stop_reason = StopReason.ERROR
             error_kind = "budget"
+            error = f"{type(exc).__name__}: {exc}"
+        except PromptBudgetExceeded as exc:
+            stop_reason = StopReason.ERROR
+            error_kind = "prompt_budget"
             error = f"{type(exc).__name__}: {exc}"
         except LLMError as exc:
             stop_reason = StopReason.ERROR
@@ -527,6 +640,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-progress-limit", type=int, default=2)
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-tokens", type=int, default=None)
+    parser.add_argument("--max-prompt-chars", type=int, default=DEFAULT_MAX_PROMPT_CHARS)
     parser.add_argument("--verify-timeout", type=float, default=None)
     parser.add_argument("--rpm", type=int, default=None, help="requests/minute pacing; 0 disables")
     parser.add_argument("--keep-temp", action="store_true", help="keep the workspace even on success")
@@ -548,6 +662,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             no_progress_limit=args.no_progress_limit,
             temperature=args.temperature,
             max_tokens=args.max_tokens,
+            max_prompt_chars=args.max_prompt_chars,
             verify_timeout_s=args.verify_timeout,
             keep_workspace=args.keep_temp,
             run_root=args.results_dir,
@@ -584,7 +699,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"workspace={result.workspace}")
     if result.error:
         print(f"error: {result.error}", file=sys.stderr)
-        return 3 if result.error_kind == "budget" else 1
+        if result.error_kind == "budget":
+            return 3
+        if result.error_kind == "prompt_budget":
+            return 4
+        return 1
     return 0 if result.passed else 1
 
 

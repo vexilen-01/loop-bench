@@ -136,30 +136,48 @@ def read_workspace(
     max_chars: int = MAX_WORKSPACE_CHARS,
 ) -> dict[str, str]:
     """Return `{relative posix path: text}` for the prompt, with size guards."""
+    files, _ = scan_workspace(root, max_files=max_files, max_chars=max_chars)
+    return files
+
+
+def scan_workspace(
+    root: Path | str,
+    *,
+    max_files: int = MAX_WORKSPACE_FILES,
+    max_chars: int = MAX_WORKSPACE_CHARS,
+) -> tuple[dict[str, str], list[str]]:
+    """Like `read_workspace`, but also report which files did not fit.
+
+    Files are included whole or not at all: a half-copied file in the prompt would
+    invite the model to write a broken file back. The omitted paths are returned
+    so the prompt can name them explicitly instead of pretending they are absent.
+    """
     base = Path(root)
     files: dict[str, str] = {}
+    omitted: list[str] = []
     used = 0
 
     for path in sorted(base.rglob("*")):
-        if len(files) >= max_files:
-            break
         if not path.is_file():
             continue
-        if any(part in SKIP_DIR_NAMES for part in path.relative_to(base).parts):
+        relative = path.relative_to(base)
+        if any(part in SKIP_DIR_NAMES for part in relative.parts):
+            continue
+        name = relative.as_posix()
+        if len(files) >= max_files:
+            omitted.append(name)
             continue
         try:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
         if used + len(text) > max_chars:
-            files[path.relative_to(base).as_posix()] = (
-                "[omitted: prompt size limit reached]"
-            )
-            break
-        files[path.relative_to(base).as_posix()] = text
+            omitted.append(name)
+            continue
+        files[name] = text
         used += len(text)
 
-    return files
+    return files, omitted
 
 
 def format_workspace(files: Mapping[str, str]) -> str:

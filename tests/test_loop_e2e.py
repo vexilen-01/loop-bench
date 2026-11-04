@@ -12,8 +12,11 @@ import pytest
 from src.llm import DailyCapExceeded, LLMResponse
 from src.loop import (
     LoopConfigError,
+    PROMPT_TRUNCATION_MARKER,
+    PromptBudgetExceeded,
     RunConfig,
     StopReason,
+    build_workspace_prompt,
     normalize_output,
     run_task,
     run_verify,
@@ -300,6 +303,78 @@ def test_budget_exhaustion_is_reported_as_a_budget_error(tmp_path: Path) -> None
         assert "DailyCapExceeded" in (result.error or "")
 
 
+def test_workspace_prompt_refuses_when_the_files_do_not_fit(tmp_path: Path) -> None:
+    task = make_task(tmp_path)
+    workspace = materialize(task, tmp_path / "ws")
+    for index in range(6):
+        (workspace / f"extra{index}.py").write_text("value = 1\n" * 40, encoding="utf-8")
+
+    with pytest.raises(PromptBudgetExceeded, match="max_prompt_chars"):
+        build_workspace_prompt(task, workspace, "FAILED tests/test_mathx.py", max_chars=900)
+
+
+def test_workspace_prompt_clips_only_the_verifier_output(tmp_path: Path) -> None:
+    task = make_task(tmp_path)
+    workspace = materialize(task, tmp_path / "ws")
+    output = "FAILED tests/test_mathx.py::test_add\n" * 200
+
+    prompt = build_workspace_prompt(task, workspace, output, max_chars=1_200)
+
+    assert len(prompt) <= 1_200
+    assert PROMPT_TRUNCATION_MARKER in prompt
+    # the task file is included whole, never cut
+    assert "def add(a, b):\n    return a - b\n" in prompt
+
+
+def test_workspace_prompt_without_a_budget_includes_the_task(tmp_path: Path) -> None:
+    task = make_task(tmp_path)
+    workspace = materialize(task, tmp_path / "ws")
+
+    prompt = build_workspace_prompt(task, workspace, "boom")
+
+    assert "mathx.py" in prompt
+    assert "return a - b" in prompt
+
+
+def test_persistent_context_is_trimmed_but_keeps_the_latest_verifier_output(
+    tmp_path: Path,
+) -> None:
+    task = make_task(tmp_path)
+    client = FakeClient(*(["Still thinking about it. " * 20] * 8))
+
+    with run_loop(
+        task,
+        client,
+        tmp_path,
+        max_iterations=5,
+        no_progress_limit=99,
+        context_mode="persistent",
+        max_prompt_chars=1600,
+    ) as result:
+        assert result.iterations == 5
+        sizes = [sum(len(message["content"]) for message in call) for call in client.calls]
+        assert max(sizes) <= 1600
+        assert [message["role"] for message in client.calls[-1]][:2] == ["system", "user"]
+        # growth is bounded, and the newest turn still carries the real failure
+        assert len(client.calls[-1]) <= len(client.calls[0]) + 2
+        assert "assert add(2, 3) == 5" in client.calls[-1][-1]["content"]
+
+
+def test_refuses_a_task_that_cannot_fit_its_prompt(tmp_path: Path) -> None:
+    task = make_task(tmp_path)
+    client = FakeClient(block("mathx.py", FIXED_SOURCE))
+
+    with run_loop(task, client, tmp_path, max_iterations=2, max_prompt_chars=800) as result:
+        assert result.passed is False
+        assert result.stop_reason is StopReason.ERROR
+        assert result.error_kind == "prompt_budget"
+        assert result.iterations == 0
+        assert result.requests == 0
+        assert client.calls == []
+        summary = json.loads((result.run_dir / "summary.json").read_text(encoding="utf-8"))
+        assert summary["result"]["error_kind"] == "prompt_budget"
+
+
 def test_verify_timeout_is_reported(tmp_path: Path) -> None:
     task = make_task(
         tmp_path,
@@ -325,6 +400,7 @@ def test_verify_timeout_is_reported(tmp_path: Path) -> None:
         {"max_requests": 0},
         {"context_mode": "hybrid"},
         {"no_progress_limit": 0},
+        {"max_prompt_chars": 100},
     ],
 )
 def test_invalid_config_is_rejected(kwargs: dict[str, object]) -> None:

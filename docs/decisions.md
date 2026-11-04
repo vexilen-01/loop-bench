@@ -122,6 +122,23 @@ which grows without limit and inflates token use.
 files; successful runs would leave temp directories behind. / Alternative: always delete, or
 always keep.
 
+**Prompt size is capped by characters, and an oversized task is refused, never truncated.**
+`RunConfig.max_prompt_chars` (default 24,000, CLI `--max-prompt-chars`, minimum 800) bounds the
+user message; the system prompt is subtracted so the *total* prompt stays within the budget. Files
+are included whole or the run stops with `PromptBudgetExceeded` (`error_kind=prompt_budget`, exit
+code 4). Only the verifier output may be clipped head-and-tail into the leftover space. / The model
+returns full-file replacements, so a truncated file in the prompt comes back as a corrupted edit —
+a wrong answer that looks like a model failure. / Alternative: silently omit files or cut their
+bodies and hope the model notices.
+
+**Only `persistent` conversations are trimmed, oldest turn first.** `fresh` context rebuilds the
+prompt every iteration, so it is already bounded. `trim_conversation` drops whole old
+user/assistant turns once the transcript exceeds `max_prompt_chars`; messages are never cut, and
+the newest turn (which carries the latest verifier output) is always kept, even if it alone exceeds
+the budget. / Without trimming, token use grows with iteration count instead of task difficulty and
+inflates the burn rate on a free tier. / Alternative: summarise old turns with another model call,
+which spends quota to save quota and adds a second failure mode.
+
 **Run artifacts: `results/runs/<run-id>/iterations.jsonl` plus `summary.json`.** / One JSONL line
 per iteration matches the project spec, and the summary makes a run readable without replaying the
 log. Raw logs stay gitignored; summary tables and charts can be committed later.

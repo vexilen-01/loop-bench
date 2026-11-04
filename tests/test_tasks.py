@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from src.tasks import TaskError, format_workspace, load_task, materialize, read_workspace
+from src.tasks import (
+    TaskError,
+    format_workspace,
+    load_task,
+    materialize,
+    read_workspace,
+    scan_workspace,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TASKS_DIR = REPO_ROOT / "tasks"
@@ -124,6 +131,27 @@ def test_load_task_rejects_a_bad_verify_command(tmp_path: Path) -> None:
 
     with pytest.raises(TaskError, match="verify"):
         load_task(tmp_path)
+
+
+def test_scan_workspace_reports_files_that_do_not_fit(tmp_path: Path) -> None:
+    for index in range(5):
+        (tmp_path / f"f{index}.py").write_text("x = 1\n" * 10, encoding="utf-8")
+
+    files, omitted = scan_workspace(tmp_path, max_chars=130)
+
+    assert list(files) == ["f0.py", "f1.py"]
+    assert omitted == ["f2.py", "f3.py", "f4.py"]
+    assert sum(len(text) for text in files.values()) <= 130
+
+
+def test_scan_workspace_reports_files_over_the_file_limit(tmp_path: Path) -> None:
+    for index in range(5):
+        (tmp_path / f"f{index}.py").write_text("x = 1\n", encoding="utf-8")
+
+    files, omitted = scan_workspace(tmp_path, max_files=2)
+
+    assert len(files) == 2
+    assert omitted == ["f2.py", "f3.py", "f4.py"]
 
 
 def test_read_workspace_skips_caches_and_renders_text(tmp_path: Path) -> None:
