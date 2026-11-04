@@ -1,0 +1,12 @@
+{
+  "name": "bounded_queue",
+  "goal": "bounded_queue.py keeps only the most recent values. It currently keeps one value too many, and items() hands out its internal list so callers can corrupt the queue. Some callers also reuse a default argument, so two queues unexpectedly share state. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

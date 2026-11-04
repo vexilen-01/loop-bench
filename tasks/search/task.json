@@ -1,0 +1,12 @@
+{
+  "name": "search",
+  "goal": "search.py locates a target in a sorted list. It must return the target's index, or -1 when the target is not present, and an empty list always reports -1. Some inputs currently return a position even though the value is absent. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "hard"
+}

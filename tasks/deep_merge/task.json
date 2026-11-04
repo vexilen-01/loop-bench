@@ -1,0 +1,12 @@
+{
+  "name": "deep_merge",
+  "goal": "deep_merge.py combines two nested dictionaries, with values from the second winning. It must return a new dictionary and leave both inputs exactly as they were, at every nesting level. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "hard"
+}

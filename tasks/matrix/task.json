@@ -1,0 +1,12 @@
+{
+  "name": "matrix",
+  "goal": "matrix.py transposes rows and builds identity matrices. transpose rotates instead of transposing, and the identity diagonal is shifted. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

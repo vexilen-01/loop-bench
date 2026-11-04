@@ -1,0 +1,12 @@
+{
+  "name": "calendar",
+  "goal": "calendar_utils.py answers simple calendar questions. days_in_month ignores leap years and month_name is off by one. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

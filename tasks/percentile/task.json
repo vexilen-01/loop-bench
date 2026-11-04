@@ -1,0 +1,12 @@
+{
+  "name": "percentile",
+  "goal": "percentile.py returns the value at the requested percentage of a sample, using the usual nearest-rank rule: sort the values and pick the smallest value whose rank covers that percentage. The 0th percentile is the minimum and the 100th is the maximum, and an empty sample raises ValueError. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "hard"
+}

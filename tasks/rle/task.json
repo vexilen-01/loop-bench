@@ -1,0 +1,12 @@
+{
+  "name": "rle",
+  "goal": "rle.py run-length encodes and decodes text. Encoding forgets the final run, and decoding assumes every count is a single digit. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

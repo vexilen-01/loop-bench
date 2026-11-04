@@ -1,0 +1,12 @@
+{
+  "name": "rounding",
+  "goal": "rounding.py rounds a number to the nearest integer, with exact halves going away from zero. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "hard"
+}

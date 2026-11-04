@@ -1,0 +1,12 @@
+{
+  "name": "inventory",
+  "goal": "inventory.py tracks stock for named items. Adding stock must accumulate, removing must check there is enough and leave the stock unchanged when it raises, and unknown items read as zero. Several of those rules are broken. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

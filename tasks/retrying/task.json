@@ -1,0 +1,12 @@
+{
+  "name": "retrying",
+  "goal": "retrying.py calls a function and retries it on ValueError. It must make up to `attempts` calls, return the first success and re-raise the last ValueError when every call fails. The current version makes too few calls and silently returns None. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

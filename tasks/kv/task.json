@@ -1,0 +1,12 @@
+{
+  "name": "kv",
+  "goal": "kv.py parses and formats config strings like 'a=1; b=2'. Parsing must trim whitespace and skip empty segments, and formatting must emit keys in sorted order. All three rules are currently broken. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

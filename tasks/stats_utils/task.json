@@ -1,0 +1,12 @@
+{
+  "name": "stats_utils",
+  "goal": "stats_utils.py computes the mean and population standard deviation. The mean truncates to a whole number and the standard deviation is not square-rooted. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "grid",
+  "goal": "grid.py builds a two-dimensional grid and sets one cell. Every row must be independent: writing a cell in one row must not change the same column in another row. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "hard"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "path_utils",
+  "goal": "path_utils.py normalises POSIX-style paths: duplicate slashes collapse, '.' segments disappear, and a leading slash is preserved. The current version loses the leading slash and keeps '.' segments. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium"
+}

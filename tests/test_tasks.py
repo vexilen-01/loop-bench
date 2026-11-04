@@ -35,6 +35,15 @@ def test_tasks_directory_has_the_three_starter_tasks() -> None:
     assert {"accounts", "ranges", "textstats"} <= set(TASK_NAMES)
 
 
+def test_task_set_has_thirty_tasks_across_three_difficulties() -> None:
+    difficulties = [load_task(TASKS_DIR / name).difficulty for name in TASK_NAMES]
+
+    assert len(TASK_NAMES) == 30
+    assert difficulties.count("easy") == 12
+    assert difficulties.count("medium") == 12
+    assert difficulties.count("hard") == 6
+
+
 @pytest.mark.parametrize("name", TASK_NAMES)
 def test_task_metadata_loads(name: str) -> None:
     task = load_task(TASKS_DIR / name)
