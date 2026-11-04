@@ -24,7 +24,7 @@ from typing import Any, Callable, Sequence
 
 from src.config import REPO_ROOT, ConfigError
 from src.edits import parse_and_apply
-from src.llm import BudgetExceeded, LLMClient, LLMError
+from src.llm import BudgetExceeded, LLMClient, LLMError, RateLimitExceeded
 from src.tasks import (
     MAX_WORKSPACE_CHARS,
     MAX_WORKSPACE_FILES,
@@ -510,6 +510,10 @@ def run_task(
         except PromptBudgetExceeded as exc:
             stop_reason = StopReason.ERROR
             error_kind = "prompt_budget"
+            error = f"{type(exc).__name__}: {exc}"
+        except RateLimitExceeded as exc:
+            stop_reason = StopReason.ERROR
+            error_kind = "rate_limit"
             error = f"{type(exc).__name__}: {exc}"
         except LLMError as exc:
             stop_reason = StopReason.ERROR

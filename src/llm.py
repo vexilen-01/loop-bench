@@ -50,6 +50,14 @@ class LLMError(RuntimeError):
     """Raised when a request cannot be completed after retries."""
 
 
+class RateLimitExceeded(LLMError):
+    """Raised when a per-minute limit keeps rejecting requests after retries."""
+
+
+class DailyQuotaExceeded(RateLimitExceeded):
+    """Raised when the provider reports its daily allowance as exhausted."""
+
+
 @dataclass(frozen=True)
 class ChatResult:
     text: str
@@ -571,14 +579,19 @@ class LLMClient:
                 if is_daily_quota_error(exc):
                     self.tracker.mark_exhausted(self.provider, self.model)
                     used = self.tracker.usage(self.provider, self.model).requests
-                    raise LLMError(
+                    raise DailyQuotaExceeded(
                         f"{self.settings.provider}/{self.settings.model} daily quota is "
                         f"exhausted ({describe_error(exc)}). Requests used today: "
                         f"{used}/{self.tracker.request_cap}. "
                         "Wait for the quota to reset, or switch provider/model. Not retrying."
                     ) from exc
                 if not is_retryable(exc) or attempt == self.max_attempts:
-                    raise LLMError(
+                    error_type = (
+                        RateLimitExceeded
+                        if status_code_of(exc) == 429
+                        else LLMError
+                    )
+                    raise error_type(
                         f"{self.settings.provider} request failed after {attempt} attempt(s): "
                         f"{type(exc).__name__}: {describe_error(exc)}"
                     ) from exc

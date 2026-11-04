@@ -65,8 +65,10 @@ run only (already existed), which says nothing about the provider's daily allowa
 
 **No retry is ever attempted once a daily budget is spent.** `ensure_token_budget` and
 `reserve_request` raise `BudgetExceeded` before the HTTP call; the loop records `error_kind=budget` so
-the batch runner can pause instead of marking a task as failed. / A budget stop is not a task result.
-/ Alternative: let the run fail as a normal model error, which would poison per-task statistics.
+the batch runner can pause instead of marking a task as failed. A burst 429 that survives every retry
+raises `RateLimitExceeded` and records `error_kind=rate_limit`, which pauses the batch the same way. /
+A budget stop is not a task result, and neither is a provider telling us to wait. / Alternative: let
+the run fail as a normal model error, which would poison per-task statistics.
 
 **Client-side pacing is derived from a per-minute limit and persisted per provider.** Setting
 `<PROVIDER>_REQUESTS_PER_MINUTE` (or `REQUESTS_PER_MINUTE`) leaves `60 / rpm` seconds between HTTP
@@ -195,6 +197,22 @@ which spends quota to save quota and adds a second failure mode.
 **Run artifacts: `results/runs/<run-id>/iterations.jsonl` plus `summary.json`.** / One JSONL line
 per iteration matches the project spec, and the summary makes a run readable without replaying the
 log. Raw logs stay gitignored; summary tables and charts can be committed later.
+
+**A batch is a directory keyed by `--batch-id`, and completion is a status, not a guess.**
+`results/batches/<id>/state.json` stores one entry per task; `success` and `failed` (verifier still
+red after the iteration cap) are completed and skipped on resume, while `paused` (daily request/token
+budget or a 429 that outlived retries) and `error` (transport/LLM failure) are retried. `results.csv`
+is rewritten from state after every task, so resuming cannot duplicate rows. / A run spans days on a
+free tier; the only safe resume rule is "skip work that produced a verdict, retry work that did not".
+/ Alternative: append rows to the CSV, which duplicates tasks after a crash and needs a separate log
+to reconcile.
+
+**The batch prints a days-needed estimate before it starts.** It uses the observed requests/tokens
+per completed task when available and `max_iterations` plus a rough prompt-size budget otherwise,
+then takes the worse of `requests/cap` and `tokens/cap`. `--dry-run` prints the same plan without
+sending a request. / A 30-task set on a 20-request/day free tier is a multi-day job, and silently
+starting it looks like a hang; the estimate makes the trade-off explicit before spending quota. /
+Alternative: print progress and let the user discover the wall at request 21.
 
 ## Verifier correctness
 
