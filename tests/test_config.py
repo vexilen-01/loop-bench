@@ -207,3 +207,40 @@ def test_invalid_rpm_is_rejected() -> None:
 
     with pytest.raises(ConfigError, match="REQUESTS_PER_MINUTE"):
         load_settings(base_env(REQUESTS_PER_MINUTE="-1"))
+
+
+def test_token_pacing_defaults_follow_the_provider() -> None:
+    gemini = load_settings(base_env())
+    groq = load_settings(base_env(PROVIDER="groq", GROQ_API_KEY="key"))
+    openrouter = load_settings(
+        base_env(PROVIDER="openrouter", OPENROUTER_API_KEY="key")
+    )
+
+    assert gemini.tokens_per_minute == 250_000
+    assert groq.tokens_per_minute == 8_000
+    assert openrouter.tokens_per_minute is None
+
+
+def test_provider_tpm_beats_the_global_value() -> None:
+    settings = load_settings(
+        base_env(
+            PROVIDER="groq",
+            GROQ_API_KEY="key",
+            TOKENS_PER_MINUTE="12000",
+            GROQ_TOKENS_PER_MINUTE="6000",
+        )
+    )
+
+    assert settings.tokens_per_minute == 6_000
+    assert settings.tokens_per_minute_source == "GROQ_TOKENS_PER_MINUTE"
+
+
+def test_zero_tpm_disables_token_pacing() -> None:
+    settings = load_settings(base_env(GEMINI_TOKENS_PER_MINUTE="0"))
+
+    assert settings.tokens_per_minute is None
+
+
+def test_invalid_tpm_is_rejected() -> None:
+    with pytest.raises(ConfigError, match="TOKENS_PER_MINUTE"):
+        load_settings(base_env(TOKENS_PER_MINUTE="lots"))

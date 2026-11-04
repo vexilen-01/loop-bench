@@ -15,9 +15,17 @@ def tracker_at(
     request_cap: int = 200,
     token_cap: int | None = None,
     clock=date.today,
+    timestamp=None,
 ) -> DailyUsageTracker:
+    kwargs = {}
+    if timestamp is not None:
+        kwargs["timestamp"] = timestamp
     return DailyUsageTracker(
-        tmp_path / "requests.json", request_cap=request_cap, token_cap=token_cap, clock=clock
+        tmp_path / "requests.json",
+        request_cap=request_cap,
+        token_cap=token_cap,
+        clock=clock,
+        **kwargs,
     )
 
 
@@ -219,9 +227,97 @@ def test_legacy_request_count_schema_is_migrated(tmp_path: Path) -> None:
 
     tracker.record_tokens("groq", 10, 5)
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["providers"]["groq"] == {
+    assert saved["providers"]["groq"]["models"]["*"] == {
         "requests": 3,
         "prompt_tokens": 10,
         "completion_tokens": 5,
         "last_request_at": 0.0,
+        "minute_start": 0.0,
+        "minute_tokens": 0,
     }
+
+
+def test_counters_are_keyed_by_provider_and_model(tmp_path: Path) -> None:
+    tracker = tracker_at(tmp_path, request_cap=2)
+
+    tracker.reserve_request("gemini", "model-a")
+    tracker.reserve_request("gemini", "model-a")
+    tracker.reserve_request("gemini", "model-b")
+
+    assert tracker.usage("gemini", "model-a").requests == 2
+    assert tracker.usage("gemini", "model-b").requests == 1
+    # the provider total aggregates the models
+    assert tracker.usage("gemini").requests == 3
+    # the cap applies per model, so switching models does not inherit spend
+    assert tracker.remaining_requests("gemini", "model-b") == 1
+    with pytest.raises(DailyCapExceeded):
+        tracker.reserve_request("gemini", "model-a")
+
+
+def test_tokens_are_keyed_by_model(tmp_path: Path) -> None:
+    tracker = tracker_at(tmp_path, token_cap=1_000)
+
+    tracker.record_tokens("gemini", 100, 20, model="model-a")
+    tracker.record_tokens("gemini", 7, 3, model="model-b")
+
+    assert tracker.usage("gemini", "model-a").total_tokens == 120
+    assert tracker.usage("gemini", "model-b").total_tokens == 10
+    assert tracker.usage("gemini").total_tokens == 130
+    assert tracker.remaining_tokens("gemini", "model-a") == 880
+
+
+def test_daily_quota_is_blocked_per_model(tmp_path: Path) -> None:
+    tracker = tracker_at(tmp_path, request_cap=200)
+    tracker.mark_exhausted("gemini", "model-a")
+
+    assert tracker.is_blocked("gemini", "model-a")
+    assert tracker.is_blocked("gemini")  # provider-level check sees any model
+    assert not tracker.is_blocked("gemini", "model-b")
+    with pytest.raises(DailyCapExceeded, match="daily quota"):
+        tracker.reserve_request("gemini", "model-a")
+
+    tracker.reserve_request("gemini", "model-b")
+
+
+def test_minute_window_records_tokens_and_expires(tmp_path: Path) -> None:
+    now = {"value": 100.0}
+    tracker = tracker_at(tmp_path, timestamp=lambda: now["value"])
+
+    assert tracker.minute_usage("gemini", "model-a") == (0.0, 0)
+
+    tracker.record_minute_tokens("gemini", 500, model="model-a")
+    assert tracker.minute_usage("gemini", "model-a") == (100.0, 500)
+
+    tracker.record_minute_tokens("gemini", 200, model="model-a")
+    assert tracker.minute_usage("gemini", "model-a") == (100.0, 700)
+
+    # a different model has its own window
+    assert tracker.minute_usage("gemini", "model-b") == (0.0, 0)
+
+    now["value"] = 160.0  # exactly 60s later: the window has expired
+    assert tracker.minute_usage("gemini", "model-a") == (0.0, 0)
+
+    tracker.record_minute_tokens("gemini", 50, model="model-a")
+    assert tracker.minute_usage("gemini", "model-a") == (160.0, 50)
+
+
+def test_legacy_provider_totals_are_adopted_by_the_first_model(tmp_path: Path) -> None:
+    path = tmp_path / "requests.json"
+    path.write_text(
+        json.dumps(
+            {
+                "date": date(2026, 11, 3).isoformat(),
+                "providers": {"groq": 3},
+                "blocked": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    tracker = DailyUsageTracker(path, request_cap=200, clock=lambda: date(2026, 11, 3))
+
+    tracker.record_tokens("groq", 10, 5, model="model-a")
+
+    assert tracker.usage("groq", "model-a").requests == 3
+    assert tracker.usage("groq").requests == 3  # not double counted
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert list(saved["providers"]["groq"]["models"]) == ["model-a"]

@@ -27,6 +27,7 @@ class ProviderSpec:
     default_daily_cap: int
     default_daily_token_cap: int
     default_requests_per_minute: int | None = None
+    default_tokens_per_minute: int | None = None
 
 
 PROVIDERS: dict[str, ProviderSpec] = {
@@ -37,6 +38,8 @@ PROVIDERS: dict[str, ProviderSpec] = {
         # Free tier for small Gemini models is commonly 20 requests/day.
         default_daily_cap=20,
         default_daily_token_cap=200_000,
+        # Gemini's free tier is usually limited to 250K tokens/minute.
+        default_tokens_per_minute=250_000,
     ),
     "groq": ProviderSpec(
         name="groq",
@@ -44,6 +47,8 @@ PROVIDERS: dict[str, ProviderSpec] = {
         api_key_env="GROQ_API_KEY",
         default_daily_cap=200,
         default_daily_token_cap=200_000,
+        # Groq's free tier for an 8K-context model is 8,000 tokens/minute.
+        default_tokens_per_minute=8_000,
     ),
     "openrouter": ProviderSpec(
         name="openrouter",
@@ -71,6 +76,8 @@ class Settings:
     daily_token_cap_source: str = "provider default"
     requests_per_minute: int | None = None
     requests_per_minute_source: str = "provider default"
+    tokens_per_minute: int | None = None
+    tokens_per_minute_source: str = "provider default"
 
     @property
     def min_interval_s(self) -> float:
@@ -110,6 +117,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     cap, cap_source = resolve_daily_cap(spec, source)
     token_cap, token_cap_source = resolve_daily_token_cap(spec, source)
     rpm, rpm_source = resolve_requests_per_minute(spec, source)
+    tpm, tpm_source = resolve_tokens_per_minute(spec, source)
 
     return Settings(
         provider=provider_name,
@@ -122,6 +130,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         daily_token_cap_source=token_cap_source,
         requests_per_minute=rpm,
         requests_per_minute_source=rpm_source,
+        tokens_per_minute=tpm,
+        tokens_per_minute_source=tpm_source,
     )
 
 
@@ -153,6 +163,16 @@ def resolve_requests_per_minute(spec: ProviderSpec, env: Mapping[str, str]) -> t
         if raw is not None and raw.strip():
             return _parse_cap(raw, name, allow_zero=True) or None, name
     return spec.default_requests_per_minute, f"{spec.name} default"
+
+
+def resolve_tokens_per_minute(spec: ProviderSpec, env: Mapping[str, str]) -> tuple[int | None, str]:
+    """Token pacing: `<PROVIDER>_TOKENS_PER_MINUTE` > `TOKENS_PER_MINUTE` > default."""
+    specific = f"{spec.name.upper()}_TOKENS_PER_MINUTE"
+    for name in (specific, "TOKENS_PER_MINUTE"):
+        raw = env.get(name)
+        if raw is not None and raw.strip():
+            return _parse_cap(raw, name, allow_zero=True) or None, name
+    return spec.default_tokens_per_minute, f"{spec.name} default"
 
 
 def _parse_cap(raw: str, name: str, *, allow_zero: bool = False) -> int:

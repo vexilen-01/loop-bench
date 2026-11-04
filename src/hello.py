@@ -59,11 +59,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--rpm", type=int, default=None, help="requests/minute pacing; 0 disables")
+    parser.add_argument("--tpm", type=int, default=None, help="tokens/minute pacing; 0 disables")
     parser.add_argument("--log", type=Path, default=DEFAULT_LOG_PATH)
     args = parser.parse_args(argv)
 
     try:
-        client = LLMClient.from_env(requests_per_minute=_rpm_arg(args.rpm))
+        client = LLMClient.from_env(
+            requests_per_minute=_rpm_arg(args.rpm),
+            tokens_per_minute=_rpm_arg(args.tpm),
+        )
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
@@ -75,7 +79,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"(from {client.settings.daily_request_cap_source}) "
         f"daily_token_cap={_format_token_cap(client)} "
         f"(from {client.settings.daily_token_cap_source}) "
-        f"rpm={client.requests_per_minute or 'off'}"
+        f"rpm={client.requests_per_minute or 'off'} "
+        f"tpm={client.tokens_per_minute or 'off'}"
     )
 
     try:

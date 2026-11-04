@@ -130,6 +130,8 @@ class Usage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     last_request_at: float = 0.0
+    minute_start: float = 0.0
+    minute_tokens: int = 0
 
     @property
     def total_tokens(self) -> int:
@@ -139,16 +141,23 @@ class Usage:
 @dataclass
 class _UsageState:
     day: date
-    providers: dict[str, Usage]
+    # provider -> model -> usage. `*` holds usage recorded without a model (the
+    # legacy schema and direct tracker calls), and is aggregated with the models.
+    providers: dict[str, dict[str, Usage]]
     blocked: list[str] = field(default_factory=list)
 
 
+MINUTE_WINDOW_S = 60.0
+
+
 class DailyUsageTracker:
-    """Persisted per-provider usage for one calendar day.
+    """Persisted per-provider, per-model usage for one calendar day.
 
     Requests and tokens are tracked separately: every HTTP attempt counts as a
     request (retries included), and tokens are recorded from each successful
-    response. A provider that reports its daily quota as exhausted is marked
+    response. Counts are keyed by provider *and* model, because free tiers such as
+    Gemini's are per-model, so switching models must not inherit another model's
+    spend. A provider/model that reports its daily quota as exhausted is marked
     blocked for the rest of the day, so later runs fail fast without probing the
     API. The on-disk file also accepts the older `provider: <int>` shape.
     """
@@ -168,74 +177,171 @@ class DailyUsageTracker:
         self._clock = clock
         self._timestamp = timestamp
 
-    def usage(self, provider: str) -> Usage:
-        return self._read().providers.get(provider, Usage())
+    def usage(self, provider: str, model: str | None = None) -> Usage:
+        """Usage for one provider/model, or the provider total when `model` is None."""
+        models = self._read().providers.get(provider, {})
+        if model is not None:
+            if model in models:
+                return models[model]
+            # legacy provider-level counts apply to whichever model runs first
+            return models.get("*", Usage())
+        if not models:
+            return Usage()
+        latest = max(item.minute_start for item in models.values())
+        return Usage(
+            requests=sum(item.requests for item in models.values()),
+            prompt_tokens=sum(item.prompt_tokens for item in models.values()),
+            completion_tokens=sum(item.completion_tokens for item in models.values()),
+            last_request_at=max((item.last_request_at for item in models.values()), default=0.0),
+            minute_start=latest,
+            minute_tokens=sum(
+                item.minute_tokens
+                for item in models.values()
+                if item.minute_start == latest
+            ),
+        )
 
-    def last_request_at(self, provider: str) -> float:
+    def last_request_at(self, provider: str, model: str | None = None) -> float:
         """Wall-clock time of the provider's last counted attempt (0 if none today)."""
-        return self.usage(provider).last_request_at
+        return self.usage(provider, model).last_request_at
 
-    def remaining_requests(self, provider: str) -> int:
-        return max(0, self.request_cap - self.usage(provider).requests)
+    def remaining_requests(self, provider: str, model: str | None = None) -> int:
+        return max(0, self.request_cap - self.usage(provider, model).requests)
 
-    def remaining_tokens(self, provider: str) -> int | None:
+    def remaining_tokens(self, provider: str, model: str | None = None) -> int | None:
         if self.token_cap is None:
             return None
-        return max(0, self.token_cap - self.usage(provider).total_tokens)
+        return max(0, self.token_cap - self.usage(provider, model).total_tokens)
 
-    def is_blocked(self, provider: str) -> bool:
-        return provider in self._read().blocked
+    def is_blocked(self, provider: str, model: str | None = None) -> bool:
+        blocked = set(self._read().blocked)
+        if model is None:
+            prefix = f"{provider}/"
+            return provider in blocked or any(key.startswith(prefix) for key in blocked)
+        return provider in blocked or f"{provider}/{model}" in blocked
 
-    def mark_exhausted(self, provider: str) -> None:
-        """Remember that the provider says this provider's daily quota is gone."""
+    def mark_exhausted(self, provider: str, model: str | None = None) -> None:
+        """Remember that the provider says this provider/model's daily quota is gone."""
         state = self._read()
-        if provider not in state.blocked:
-            state.blocked.append(provider)
+        key = provider if model is None else f"{provider}/{model}"
+        if key not in state.blocked:
+            state.blocked.append(key)
             self._write(state)
 
-    def ensure_token_budget(self, provider: str) -> None:
-        """Raise before spending a request once today's tokens are used up."""
+    def ensure_token_budget(
+        self,
+        provider: str,
+        model: str | None = None,
+        *,
+        reserve_tokens: int = 0,
+    ) -> None:
+        """Raise before spending a request once today's tokens are used up.
+
+        `reserve_tokens` keeps room for the response we are about to request: the
+        cap is on all tokens, so stopping only when it is already reached would let
+        the final reply overshoot it.
+        """
         if self.token_cap is None:
             return
-        used = self.usage(provider).total_tokens
-        if used >= self.token_cap:
+        used = self.usage(provider, model).total_tokens
+        reserve = max(0, reserve_tokens)
+        if used + reserve >= self.token_cap:
             raise DailyTokenBudgetExceeded(
-                f"Daily token budget reached for {provider}: {used}/{self.token_cap} "
-                "tokens used today. Raise the provider's token cap or resume tomorrow."
+                f"Daily token budget reached for {provider}"
+                f"{f'/{model}' if model else ''}: {used}/{self.token_cap} tokens used "
+                f"today (leaving {reserve} for the reply). Raise the provider's token "
+                "cap or resume tomorrow."
             )
 
-    def reserve_request(self, provider: str) -> int:
+    def reserve_request(self, provider: str, model: str | None = None) -> int:
         """Count one request before it is sent, or raise `DailyCapExceeded`."""
         state = self._read()
-        if provider in state.blocked:
+        if self.is_blocked(provider, model):
             raise DailyCapExceeded(
-                f"{provider} reported its daily quota as exhausted; not sending more "
-                "requests today. Resume tomorrow or switch provider/model."
+                f"{provider}{f'/{model}' if model else ''} reported its daily quota "
+                "as exhausted; not sending more requests today. Resume tomorrow or "
+                "switch provider/model."
             )
-        used = state.providers.get(provider, Usage()).requests
-        if used >= self.request_cap:
+        key = model or "*"
+        models = state.providers.setdefault(provider, {})
+        current = models.get(key)
+        if current is None:
+            # adopt any legacy provider-level count instead of double counting it
+            current = models.pop("*", Usage())
+        if current.requests >= self.request_cap:
             raise DailyCapExceeded(
-                f"Daily request cap reached for {provider}: {used}/{self.request_cap} "
-                "used today. Raise the provider's request cap or resume tomorrow."
+                f"Daily request cap reached for {provider}"
+                f"{f'/{model}' if model else ''}: {current.requests}/"
+                f"{self.request_cap} used today. Raise the provider's request cap or "
+                "resume tomorrow."
             )
-        state.providers[provider] = replace(
-            state.providers.get(provider, Usage()),
-            requests=used + 1,
+        models[key] = replace(
+            current,
+            requests=current.requests + 1,
             last_request_at=self._timestamp(),
         )
         self._write(state)
-        return used + 1
+        return current.requests + 1
 
-    def record_tokens(self, provider: str, prompt_tokens: int, completion_tokens: int) -> Usage:
+    def record_tokens(
+        self,
+        provider: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        model: str | None = None,
+    ) -> Usage:
         """Add the usage reported by one successful response."""
         state = self._read()
-        current = state.providers.get(provider, Usage())
+        key = model or "*"
+        models = state.providers.setdefault(provider, {})
+        current = models.get(key)
+        if current is None:
+            current = models.pop("*", Usage())
         updated = replace(
             current,
             prompt_tokens=current.prompt_tokens + max(0, prompt_tokens),
             completion_tokens=current.completion_tokens + max(0, completion_tokens),
         )
-        state.providers[provider] = updated
+        models[key] = updated
+        self._write(state)
+        return updated
+
+    def minute_usage(self, provider: str, model: str | None = None) -> tuple[float, int]:
+        """Return `(window_start, tokens)` for the live per-minute window."""
+        current = self.usage(provider, model)
+        now = self._timestamp()
+        if (
+            current.minute_start <= 0
+            or now < current.minute_start
+            or now - current.minute_start >= MINUTE_WINDOW_S
+        ):
+            return 0.0, 0
+        return current.minute_start, current.minute_tokens
+
+    def record_minute_tokens(
+        self, provider: str, tokens: int, model: str | None = None
+    ) -> Usage:
+        """Add `tokens` to the rolling window, starting a new one when it expires."""
+        state = self._read()
+        key = model or "*"
+        models = state.providers.setdefault(provider, {})
+        current = models.get(key)
+        if current is None:
+            current = models.pop("*", Usage())
+        now = self._timestamp()
+        expired = (
+            current.minute_start <= 0
+            or now < current.minute_start
+            or now - current.minute_start >= MINUTE_WINDOW_S
+        )
+        start = now if expired else current.minute_start
+        used = 0 if expired else current.minute_tokens
+        updated = replace(
+            current,
+            minute_start=start,
+            minute_tokens=used + max(0, tokens),
+        )
+        models[key] = updated
         self._write(state)
         return updated
 
@@ -247,7 +353,8 @@ class DailyUsageTracker:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             stored_day = date.fromisoformat(raw["date"])
             providers = {
-                str(name): _parse_usage(value) for name, value in raw.get("providers", {}).items()
+                str(name): _parse_provider(value)
+                for name, value in raw.get("providers", {}).items()
             }
             blocked = [str(name) for name in raw.get("blocked", [])]
         except (OSError, ValueError, KeyError, TypeError):
@@ -261,19 +368,40 @@ class DailyUsageTracker:
         payload = {
             "date": state.day.isoformat(),
             "providers": {
-                name: {
-                    "requests": usage.requests,
-                    "prompt_tokens": usage.prompt_tokens,
-                    "completion_tokens": usage.completion_tokens,
-                    "last_request_at": usage.last_request_at,
+                provider: {
+                    "models": {
+                        model: _dump_usage(usage)
+                        for model, usage in models.items()
+                    }
                 }
-                for name, usage in state.providers.items()
+                for provider, models in state.providers.items()
             },
             "blocked": state.blocked,
         }
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
+
+
+def _dump_usage(usage: Usage) -> dict[str, object]:
+    return {
+        "requests": usage.requests,
+        "prompt_tokens": usage.prompt_tokens,
+        "completion_tokens": usage.completion_tokens,
+        "last_request_at": usage.last_request_at,
+        "minute_start": usage.minute_start,
+        "minute_tokens": usage.minute_tokens,
+    }
+
+
+def _parse_provider(value: object) -> dict[str, Usage]:
+    if isinstance(value, dict) and isinstance(value.get("models"), dict):
+        return {
+            str(model): _parse_usage(item)
+            for model, item in value["models"].items()
+        }
+    # Legacy schema: the provider value was a usage record or a bare request count.
+    return {"*": _parse_usage(value)}
 
 
 def _parse_usage(value: object) -> Usage:
@@ -283,6 +411,8 @@ def _parse_usage(value: object) -> Usage:
             prompt_tokens=int(value.get("prompt_tokens", 0) or 0),
             completion_tokens=int(value.get("completion_tokens", 0) or 0),
             last_request_at=float(value.get("last_request_at", 0.0) or 0.0),
+            minute_start=float(value.get("minute_start", 0.0) or 0.0),
+            minute_tokens=int(value.get("minute_tokens", 0) or 0),
         )
     # legacy schema: the provider value was a bare request count
     return Usage(requests=int(value or 0))
@@ -357,6 +487,8 @@ class LLMClient:
         sleep: Callable[[float], None] = time.sleep,
         wall_clock: Callable[[], float] = time.time,
         requests_per_minute: int | None = None,
+        tokens_per_minute: int | None = None,
+        reply_token_reserve: int = 1_000,
         max_attempts: int = 5,
         base_delay: float = 2.0,
         max_delay: float = 60.0,
@@ -368,6 +500,11 @@ class LLMClient:
         rpm = requests_per_minute if requests_per_minute is not None else settings.requests_per_minute
         if rpm is not None and rpm < 1:
             raise ValueError("requests_per_minute must be >= 1 or None")
+        tpm = tokens_per_minute if tokens_per_minute is not None else settings.tokens_per_minute
+        if tpm is not None and tpm < 1:
+            raise ValueError("tokens_per_minute must be >= 1 or None")
+        if reply_token_reserve < 0:
+            raise ValueError("reply_token_reserve must be >= 0")
         self.settings = settings
         self.backend = backend or OpenAICompatBackend(settings.api_key, settings.base_url)
         self.tracker = tracker or DailyUsageTracker(
@@ -376,6 +513,8 @@ class LLMClient:
         )
         self.requests_per_minute = rpm
         self.min_interval_s = 60.0 / rpm if rpm else 0.0
+        self.tokens_per_minute = tpm
+        self.reply_token_reserve = reply_token_reserve
         self._wall_clock = wall_clock
         self._sleep = sleep
         self._rng = rng
@@ -385,6 +524,7 @@ class LLMClient:
         self.jitter = jitter
         self.delays: list[float] = []
         self.throttle_waits: list[float] = []
+        self.token_waits: list[float] = []
 
     @classmethod
     def from_env(cls, dotenv_path: Path | None = None, **kwargs: object) -> "LLMClient":
@@ -394,6 +534,10 @@ class LLMClient:
     @property
     def provider(self) -> str:
         return self.settings.provider
+
+    @property
+    def model(self) -> str:
+        return self.settings.model
 
     def chat(
         self,
@@ -407,9 +551,14 @@ class LLMClient:
 
         for attempt in range(1, self.max_attempts + 1):
             # Token budget first: never count a request we are not going to send.
-            self.tracker.ensure_token_budget(self.provider)
+            # The reserve keeps room for the reply, which counts against the cap.
+            self.tracker.ensure_token_budget(
+                self.provider, self.model, reserve_tokens=self.reply_token_reserve
+            )
+            estimated = estimate_prompt_tokens(messages) + self._reply_estimate(max_tokens)
             self._wait_for_slot()
-            self.tracker.reserve_request(self.provider)
+            self._wait_for_token_slot(estimated)
+            self.tracker.reserve_request(self.provider, self.model)
             try:
                 result = self.backend.chat(
                     messages,
@@ -420,11 +569,11 @@ class LLMClient:
             except BaseException as exc:  # noqa: BLE001 - re-raised below
                 last_error = exc
                 if is_daily_quota_error(exc):
-                    self.tracker.mark_exhausted(self.provider)
-                    used = self.tracker.usage(self.provider).requests
+                    self.tracker.mark_exhausted(self.provider, self.model)
+                    used = self.tracker.usage(self.provider, self.model).requests
                     raise LLMError(
-                        f"{self.settings.provider} daily quota is exhausted "
-                        f"({describe_error(exc)}). Requests used today: "
+                        f"{self.settings.provider}/{self.settings.model} daily quota is "
+                        f"exhausted ({describe_error(exc)}). Requests used today: "
                         f"{used}/{self.tracker.request_cap}. "
                         "Wait for the quota to reset, or switch provider/model. Not retrying."
                     ) from exc
@@ -439,7 +588,15 @@ class LLMClient:
                 continue
 
             self.tracker.record_tokens(
-                self.provider, result.prompt_tokens, result.completion_tokens
+                self.provider,
+                result.prompt_tokens,
+                result.completion_tokens,
+                model=self.model,
+            )
+            self.tracker.record_minute_tokens(
+                self.provider,
+                result.prompt_tokens + result.completion_tokens,
+                model=self.model,
             )
             return LLMResponse(
                 text=result.text,
@@ -460,12 +617,34 @@ class LLMClient:
         """
         if self.min_interval_s <= 0:
             return
-        last = self.tracker.last_request_at(self.provider)
+        last = self.tracker.last_request_at(self.provider, self.model)
         if last <= 0:
             return
         remaining = last + self.min_interval_s - self._wall_clock()
         if remaining > 0:
             self.throttle_waits.append(remaining)
+            self._sleep(remaining)
+
+    def _reply_estimate(self, max_tokens: int | None) -> int:
+        """Tokens the reply may consume, so the minute window leaves room for it."""
+        return max(0, max_tokens) if max_tokens is not None else self.reply_token_reserve
+
+    def _wait_for_token_slot(self, estimated_tokens: int) -> None:
+        """Wait out a tokens-per-minute window that cannot fit this request.
+
+        Free tiers such as Groq's cap prompt *and* completion tokens per minute,
+        and reasoning tokens bill against the same window. The window is anchored
+        at the first token recorded after the last reset and persisted, so separate
+        processes share one limiter.
+        """
+        if not self.tokens_per_minute or estimated_tokens <= 0:
+            return
+        start, used = self.tracker.minute_usage(self.provider, self.model)
+        if start <= 0 or used + estimated_tokens <= self.tokens_per_minute:
+            return
+        remaining = start + MINUTE_WINDOW_S - self._wall_clock()
+        if remaining > 0:
+            self.token_waits.append(remaining)
             self._sleep(remaining)
 
     def _delay_for(self, attempt: int, exc: BaseException) -> float:
@@ -475,6 +654,15 @@ class LLMClient:
         if hinted is not None:
             delay = max(delay, min(hinted, self.max_delay))
         return delay
+
+
+def estimate_prompt_tokens(messages: Sequence[Mapping[str, str]]) -> int:
+    """Cheap token estimate (roughly four characters per token) for pacing.
+
+    This is only used to decide whether the next request fits in a per-minute
+    window; the provider's reported usage is what gets persisted.
+    """
+    return sum(len(str(message.get("content", ""))) // 4 + 4 for message in messages)
 
 
 def describe_error(exc: BaseException) -> str:

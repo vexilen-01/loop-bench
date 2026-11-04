@@ -26,7 +26,8 @@ the key was accepted (429/503 responses, never 401/403), so a fallback backend w
 
 **Token budgets are per provider and per day too, defaulting to 200,000 tokens.** Requests and
 tokens share one persisted file (`.cache/requests.json`) with a `{requests, prompt_tokens,
-completion_tokens}` record per provider; `<PROVIDER>_DAILY_TOKEN_CAP` > `DAILY_TOKEN_CAP` > default,
+completion_tokens}` record per provider *and model*; `<PROVIDER>_DAILY_TOKEN_CAP` >
+`DAILY_TOKEN_CAP` > default,
 and `0` disables it. The token check runs *before* a request is counted, and only successful
 responses add tokens, so a retry storm burns requests rather than imaginary tokens. / A batch can run
 for weeks across many days and must pause cleanly on whichever budget runs out first; the file also
@@ -46,6 +47,29 @@ Free tiers limit bursts as well as days, and a 30-task batch would otherwise hit
 retry/backoff itself cannot avoid; persisting the timestamp means ten separate `python -m src.loop`
 invocations are paced as one workload. / Alternative: sleep a fixed delay inside the batch process,
 which does nothing when the user runs tasks one at a time and resets on every process start.
+
+**A separate tokens-per-minute limiter, on by default for provider defaults.** Free tiers cap prompt
+*and* completion tokens per rolling minute (Groq 8,000; Gemini 250,000; OpenRouter off because its
+free models differ too much to guess). The client estimates the next request's prompt plus its reply
+(head-and-tail: chars/4, plus `--max-tokens` or `reply_token_reserve`), compares that with the
+persisted window, and sleeps until the window expires rather than earning a 429. The window starts at
+the first recorded token and is persisted per provider/model, so it also holds across processes. /
+The request-rate limiter cannot see a long prompt or a reasoning-heavy reply, and reasoning tokens
+bill against the same TPM window; waiting a few seconds is cheaper than a retry that still 429s. /
+Alternative: react to TPM 429s only, which spends the retry budget and can loop.
+
+**Daily request and token counters are keyed by provider *and* model.** The usage file stores
+`providers -> models -> {requests, prompt_tokens, completion_tokens, ...}`; `usage(provider)` without
+a model aggregates, while budgets, caps and "daily quota exhausted" marks apply to the model that
+spent them. / Gemini's free tier is per model per day, so switching models must not inherit another
+model's spend, and a model-specific daily 429 must not block a different model. / Alternative: key by
+provider only, which made a model switch silently look over-budget (or hid real remaining quota).
+
+**`reply_token_reserve` (default 1,000) is held back from the daily token budget.** The pre-request
+check is `used + reserve >= cap`, not `used >= cap`. / The cap counts the response as well, so
+stopping only once it is reached guarantees the final reply overshoots it; the reserve makes the
+budget honest enough to resume from the next day. / Alternative: predict the prompt's exact token
+count, which needs a tokenizer dependency and still cannot know reasoning length.
 
 **Count every HTTP attempt, including retries.** / Retries are what actually consume free-tier
 quota, so counting logical calls would flatter the results. The count only matches reality because

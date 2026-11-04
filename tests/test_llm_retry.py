@@ -60,6 +60,8 @@ def make_client(
     cap: int = 200,
     token_cap: int | None = None,
     rpm: int | None = None,
+    tpm: int | None = None,
+    reply_token_reserve: int = 1_000,
     max_attempts: int = 5,
     tracker: DailyUsageTracker | None = None,
     tmp_path: Path | None = None,
@@ -74,6 +76,7 @@ def make_client(
         daily_request_cap=cap,
         daily_token_cap=token_cap,
         requests_per_minute=rpm,
+        tokens_per_minute=tpm,
     )
     if tracker is None:
         assert tmp_path is not None
@@ -90,6 +93,7 @@ def make_client(
         tracker=tracker,
         sleep=slept.append,
         wall_clock=wall_clock,
+        reply_token_reserve=reply_token_reserve,
         max_attempts=max_attempts,
         base_delay=2.0,
         max_delay=60.0,
@@ -343,3 +347,103 @@ def test_burst_429_is_still_retried(tmp_path: Path) -> None:
 
     assert client.chat([{"role": "user", "content": "hi"}]).attempts == 2
     assert len(slept) == 1
+
+
+def test_waits_for_the_minute_window_before_exceeding_tpm(tmp_path: Path) -> None:
+    """Groq counts prompt + reply tokens per minute; wait instead of earning a 429."""
+    tracker = DailyUsageTracker(
+        tmp_path / "requests.json",
+        request_cap=10,
+        timestamp=lambda: 100.0,
+        clock=lambda: date(2026, 11, 3),
+    )
+    tracker.record_minute_tokens("gemini", 7_000, model="test-model")
+    backend = ScriptedBackend(ChatResult("ok"))
+    client, slept = make_client(
+        backend, tracker=tracker, tpm=8_000, wall_clock=lambda: 100.5
+    )
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    # 7000 used + estimated prompt/reply > 8000, so wait out the 60s window
+    assert slept == [pytest.approx(59.5)]
+    assert client.token_waits == [pytest.approx(59.5)]
+    assert len(backend.calls) == 1
+
+
+def test_no_tpm_wait_when_the_window_has_room(tmp_path: Path) -> None:
+    tracker = DailyUsageTracker(
+        tmp_path / "requests.json",
+        request_cap=10,
+        timestamp=lambda: 100.0,
+        clock=lambda: date(2026, 11, 3),
+    )
+    tracker.record_minute_tokens("gemini", 100, model="test-model")
+    backend = ScriptedBackend(ChatResult("ok"))
+    client, slept = make_client(
+        backend, tracker=tracker, tpm=8_000, wall_clock=lambda: 100.5
+    )
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    assert slept == []
+    assert client.token_waits == []
+
+
+def test_reply_tokens_are_reserved_before_the_daily_token_cap(tmp_path: Path) -> None:
+    tracker = DailyUsageTracker(
+        tmp_path / "requests.json", request_cap=10, token_cap=1_000
+    )
+    tracker.record_tokens("gemini", 100, 0, model="test-model")
+    backend = ScriptedBackend(ChatResult("never"))
+    client, slept = make_client(
+        backend,
+        token_cap=1_000,
+        tracker=tracker,
+        reply_token_reserve=1_000,
+    )
+
+    with pytest.raises(DailyTokenBudgetExceeded, match="leaving 1000 for the reply"):
+        client.chat([{"role": "user", "content": "hi"}])
+
+    assert backend.calls == []
+    assert slept == []
+
+
+def test_usage_is_recorded_under_the_model(tmp_path: Path) -> None:
+    backend = ScriptedBackend(ChatResult("ok", prompt_tokens=11, completion_tokens=4))
+    client, _ = make_client(backend, tmp_path=tmp_path)
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    assert client.tracker.usage("gemini", "test-model").requests == 1
+    assert client.tracker.usage("gemini", "test-model").total_tokens == 15
+    assert client.tracker.usage("gemini", "another-model").requests == 0
+    assert client.tracker.usage("gemini").requests == 1
+
+
+def test_daily_429_blocks_only_the_model_that_hit_the_limit(tmp_path: Path) -> None:
+    backend = ScriptedBackend(
+        FakeHTTPError(
+            429,
+            body={
+                "error": {
+                    "message": "rate limit reached on tokens per day (TPD)",
+                }
+            },
+        )
+    )
+    client, _ = make_client(backend, tmp_path=tmp_path)
+
+    with pytest.raises(LLMError):
+        client.chat([{"role": "user", "content": "hi"}])
+
+    assert client.tracker.is_blocked("gemini", "test-model")
+    assert not client.tracker.is_blocked("gemini", "another-model")
+    client.tracker.reserve_request("gemini", "another-model")
+
+
+def test_invalid_tpm_is_rejected(tmp_path: Path) -> None:
+    backend = ScriptedBackend(ChatResult("ok"))
+    with pytest.raises(ValueError, match="tokens_per_minute"):
+        make_client(backend, tpm=0, tmp_path=tmp_path)
