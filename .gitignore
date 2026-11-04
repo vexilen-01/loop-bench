@@ -10,3 +10,5 @@ __pycache__/
 # raw run logs stay local; summary tables and charts may be committed later
 results/runs/
 results/*.jsonl
+
+results/batches/
