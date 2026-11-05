@@ -224,3 +224,40 @@ still failed. / Alternative: rely on pytest's cache invalidation, which has the 
 
 **Verify timeout is per task (`timeout_s`, default 120s).** / Guards against infinite loops in
 starter code and model-generated code. / Alternative: one global timeout.
+
+## Phase 3 — weak and strong verifiers
+
+**Each task has a visible weak suite and a held-out strong suite, plus a naive implementation.**
+`tasks/<name>/tests/` is what the loop runs; `strong_tests/` adds the edge cases that are dropped
+from the weak suite; `naive/` is a plausible-but-wrong fix that must pass weak and fail strong, so
+the gap is a tested property instead of a hope. `solution/` must pass both. / Phase 3 measures the
+loop's *claimed* success against the truth, which needs a verifier the model never sees and a
+proven false-positive example. / Alternative: grade with the same suite the model optimises, which
+cannot detect a loop that stops early and is wrong.
+
+**Held-out material is excluded by an allowlist, not by convention.** `materialize()` copies only
+`starter/` and `tests/`, then scans the result and refuses the run if any `strong_tests/`,
+`solution/` or `naive/` path appears (including one accidentally nested inside `starter/`).
+`scan_workspace()` skips those directory names as a second line of defence. / The model returns
+whole files, so one leaked test body in the prompt is enough for it to copy the expected values. /
+Alternative: rely on the model not looking at files it was not told about.
+
+**Strong evaluation is a separate temp tree, after the loop stops and before cleanup.** The finished
+workspace is copied, its visible `tests/` is replaced by `strong_tests/`, and pytest runs there; the
+copy is deleted in `finally`. The loop's own workspace is never modified, so a failure workspace kept
+for debugging (`keep_workspace`/failed run) cannot contain the held-out suite either. / On success
+`run_task` deletes the workspace, so evaluating any later would silently lose the only copy of the
+candidate solution. / Alternative: copy strong tests into the live workspace and delete them
+afterwards, which risks leaving them behind on a crash.
+
+**Runs record `claimed_success` (weak) and `truly_correct` (strong) separately.**
+`RunResult.truly_correct` is `None` when a task has no strong suite, rather than falling back to the
+weak verdict. / Conflating "the verifier is green" with "the code is right" is exactly the failure
+mode Phase 3 exists to measure. / Alternative: a single `passed` boolean, which hides false
+confidence.
+
+**Tasks carry a `suite` field (`core` or `staged`).** It defaults to `core`, so existing tasks need
+no change; the Phase 3 runner can select the staged set without relying on folder names. / Folder
+names would encode experiment structure into the filesystem and make renaming risky. / Alternative:
+a separate `tasks-staged/` root.
+

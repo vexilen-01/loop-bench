@@ -29,6 +29,7 @@ from src.tasks import (
     MAX_WORKSPACE_CHARS,
     MAX_WORKSPACE_FILES,
     PYTHON_PLACEHOLDER,
+    TESTS_DIR,
     Task,
     TaskError,
     format_workspace,
@@ -181,10 +182,23 @@ class RunResult:
     last_output: str
     error: str | None = None
     error_kind: str | None = None
+    strong: VerifyResult | None = None
 
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
+
+    @property
+    def claimed_success(self) -> bool:
+        """What the loop believes: the visible (weak) verifier passed."""
+        return self.passed
+
+    @property
+    def truly_correct(self) -> bool | None:
+        """What the held-out verifier says, or None when the task has no strong suite."""
+        if self.strong is None:
+            return None
+        return self.strong.passed
 
 
 def run_verify(
@@ -250,6 +264,34 @@ def _clip_output(output: str, limit: int = VERIFY_OUTPUT_LIMIT) -> str:
     head = output[:1000]
     tail = output[-(limit - 1000) :]
     return f"{head}\n... [truncated] ...\n{tail}"
+
+
+def run_strong_verify(
+    task: Task,
+    workspace: Path,
+    *,
+    python: str = sys.executable,
+    timeout_s: float | None = None,
+) -> VerifyResult | None:
+    """Run the held-out suite against a finished workspace, in a throwaway copy.
+
+    The loop's workspace is never modified: the strong tests are copied into a
+    separate temp tree, so they cannot reach a prompt or a workspace that is kept
+    for debugging. Returns None when the task has no strong suite.
+    """
+    if not task.has_strong_tests or not workspace.is_dir():
+        return None
+    staging = Path(tempfile.mkdtemp(prefix=f"loop-bench-strong-{task.name}-"))
+    try:
+        evaluation = staging / "workspace"
+        shutil.copytree(workspace, evaluation)
+        visible = evaluation / TESTS_DIR
+        if visible.exists():
+            shutil.rmtree(visible)
+        shutil.copytree(task.strong_tests_dir, visible)
+        return run_verify(task, evaluation, python=python, timeout_s=timeout_s)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def normalize_output(output: str) -> str:
@@ -520,6 +562,7 @@ def run_task(
             error_kind = "llm"
             error = f"{type(exc).__name__}: {exc}"
 
+    strong = run_strong_verify(task, workspace, timeout_s=config.verify_timeout_s)
     passed = stop_reason is StopReason.SUCCESS
     workspace_kept = config.keep_workspace or not passed
     if not workspace_kept:
@@ -541,6 +584,7 @@ def run_task(
         last_output=last_output,
         error=error,
         error_kind=error_kind,
+        strong=strong,
     )
     _write_summary(run_dir, task, config, client, result, run_id)
     return result
@@ -569,6 +613,9 @@ def _write_summary(
         },
         "result": {
             "passed": result.passed,
+            "claimed_success": result.claimed_success,
+            "truly_correct": result.truly_correct,
+            "strong_passed": None if result.strong is None else result.strong.passed,
             "stop_reason": result.stop_reason.value,
             "iterations": result.iterations,
             "prompt_tokens": result.prompt_tokens,
@@ -579,6 +626,15 @@ def _write_summary(
             "error": result.error,
             "error_kind": result.error_kind,
         },
+        "strong": (
+            None
+            if result.strong is None
+            else {
+                "passed": result.strong.passed,
+                "duration_s": round(result.strong.duration_s, 3),
+                "output": result.strong.output,
+            }
+        ),
         "workspace": str(result.workspace),
         "workspace_kept": result.workspace_kept,
         "last_output": result.last_output,
