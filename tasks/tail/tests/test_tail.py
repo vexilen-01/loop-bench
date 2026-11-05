@@ -9,10 +9,6 @@ def test_n_larger_than_the_sequence() -> None:
     assert tail([1, 2], 5) == [1, 2]
 
 
-def test_zero_returns_nothing() -> None:
-    assert tail([1, 2, 3], 0) == []
-
-
 def test_negative_returns_nothing() -> None:
     assert tail([1, 2, 3], -2) == []
 

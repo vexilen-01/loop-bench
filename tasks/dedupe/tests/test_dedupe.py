@@ -15,8 +15,3 @@ def test_list_without_duplicates_is_unchanged() -> None:
 
 def test_empty_list() -> None:
     assert dedupe([]) == []
-
-
-def test_mixed_truthy_and_falsy_values() -> None:
-    assert dedupe([0, 1, 0, None, None, 2]) == [0, 1, None, 2]
-        

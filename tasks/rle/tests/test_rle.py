@@ -19,17 +19,3 @@ def test_encodes_empty_text() -> None:
 
 def test_decodes_counts() -> None:
     assert decode("a3b2") == "aaabb"
-
-
-def test_decodes_multi_digit_counts() -> None:
-    assert decode("a12") == "a" * 12
-
-
-def test_decodes_mixed_run_lengths() -> None:
-    assert decode("a1b10c3") == "a" + "b" * 10 + "ccc"
-
-
-def test_round_trip() -> None:
-    text = "wwwwaaadexxxxxxywww"
-    assert decode(encode(text)) == text
-        

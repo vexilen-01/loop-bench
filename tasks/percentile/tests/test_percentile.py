@@ -19,10 +19,6 @@ def test_hundredth_percentile_is_the_maximum() -> None:
     assert percentile([5, 1, 9, 3], 100) == 9
 
 
-def test_zeroth_percentile_is_the_minimum() -> None:
-    assert percentile([5, 1, 9, 3], 0) == 1
-
-
 def test_input_does_not_need_to_be_sorted() -> None:
     assert percentile([9, 1, 5, 3, 7], 60) == 5
 

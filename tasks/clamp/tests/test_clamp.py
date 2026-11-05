@@ -26,9 +26,3 @@ def test_negative_ranges_work() -> None:
 
 def test_floats_work() -> None:
     assert clamp(1.5, 0.0, 1.0) == 1.0
-
-
-def test_inverted_range_is_rejected() -> None:
-    with pytest.raises(ValueError):
-        clamp(1, 10, 0)
-        

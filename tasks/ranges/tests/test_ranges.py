@@ -16,11 +16,3 @@ def test_ignores_duplicates() -> None:
 def test_empty_input() -> None:
     assert merge_ranges([]) == []
     assert format_ranges([]) == ""
-
-
-def test_formats_ranges() -> None:
-    assert format_ranges([1, 2, 3, 5]) == "1-3,5"
-
-
-def test_formats_single_number() -> None:
-    assert format_ranges([7]) == "7"

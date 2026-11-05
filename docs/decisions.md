@@ -261,3 +261,36 @@ no change; the Phase 3 runner can select the staged set without relying on folde
 names would encode experiment structure into the filesystem and make renaming risky. / Alternative:
 a separate `tasks-staged/` root.
 
+**The weak suite is a mechanical subset of the full suite.** `scripts/task_suites.py` names the test
+functions each task holds out, and the weak file is the full file minus those whole functions
+(decorators included) with the preamble intact. The strong file is the full file plus a
+strong-only block. / Keeping the weak suite a real subset means the strong suite is never weaker
+than what the model optimised, and the split is reviewable as one file. / Alternative: maintain two
+independent suites by hand, which drifts as soon as a test changes.
+
+**Every weak suite must still fail its starter.** Holding out a test must not accidentally make the
+visible verifier green at baseline. Seven tasks needed their split reworked (`grid`, `median`,
+`overlap`, `parse_bool`, `search`, `slugify`, `vowels`) because the starter only failed held-out
+tests; each now keeps at least one starter-failing test visible and has a naive fix that passes that
+visible failure. / A task that starts green measures nothing and would count as a free success. /
+Alternative: accept green starters and exclude those tasks from success rates, which biases the set.
+
+**The weak/strong gap is a tested property of every task.** `tests/test_task_suites.py` runs, per
+task, the naive fix against the weak suite (must pass), the naive fix against the strong suite (must
+fail a real test, not error during collection), and the reference solution against the strong suite
+(must pass). `scripts/suite_report.py` prints the table used at Gate A. / A second, plausible fix is
+the only way to know the strong suite catches overfitting rather than just being longer. /
+Alternative: trust that held-out tests are "harder".
+
+**Randomised strong checks use a fixed seed (`random.Random(20261105)`).** / Re-running the suite
+must produce the same verdict for the same candidate, or a loop run becomes non-reproducible. /
+Alternative: time- or OS-seeded randomness, which makes a flaky task look like a model failure.
+
+**Phase 2 batch rows are tagged `suite=full` and are excluded from Phase 3 tables.** `results.csv`
+now carries a `suite` column; new rows use the task's `suite` (`core` or `staged`), and the existing
+Phase 2 state/CSVs were back-filled with `full` because they used the pre-split, single verifier.
+Raw batches stay gitignored. / Phase 2 measured "can the loop fix these tasks", not "does the loop
+know when it is wrong", so mixing the rows into a Phase 3 success table would change the question
+mid-answer. / Alternative: delete the Phase 2 output, which throws away the baseline evidence.
+
+

@@ -131,6 +131,7 @@ def test_batch_runs_every_task_and_writes_results(tmp_path: Path) -> None:
     rows = read_csv(result.batch_dir / "results.csv")
     assert [row["task"] for row in rows] == ["alpha", "beta"]
     assert list(rows[0]) == list(CSV_FIELDS)
+    assert {row["suite"] for row in rows} == {"core"}
     assert {row["success"] for row in rows} == {"true"}
     assert (result.batch_dir / "tasks" / "alpha.json").is_file()
     assert (result.batch_dir / "state.json").is_file()

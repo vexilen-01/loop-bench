@@ -13,10 +13,6 @@ def test_rejects_long_username() -> None:
     assert is_valid_username("a" * 21) is False
 
 
-def test_rejects_leading_digit() -> None:
-    assert is_valid_username("9alice") is False
-
-
 def test_rejects_punctuation() -> None:
     assert is_valid_username("alice!") is False
 
@@ -27,7 +23,3 @@ def test_accepts_capitals() -> None:
 
 def test_normalize_trims_and_lowercases() -> None:
     assert normalize_username("  Bob ") == "bob"
-
-
-def test_normalize_collapses_whitespace() -> None:
-    assert normalize_username("  Carol   Ann  ") == "carol_ann"

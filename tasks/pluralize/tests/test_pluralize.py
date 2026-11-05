@@ -5,10 +5,6 @@ def test_one_is_singular() -> None:
     assert pluralize(1, "item") == "1 item"
 
 
-def test_zero_is_plural() -> None:
-    assert pluralize(0, "item") == "0 items"
-
-
 def test_several_are_plural() -> None:
     assert pluralize(7, "item") == "7 items"
 

@@ -2,7 +2,10 @@
 
 Run from anywhere: `python scripts/gen_tasks.py [medium|hard|all]`. The script is
 deterministic and idempotent (it replaces the task folders it owns), so the committed
-tasks can be regenerated and reviewed as code rather than hand-edited files.
+tasks can be regenerated and reviewed as code rather than hand-edited files. Each
+task is written with the full suite first, then `task_suites.write_task_suites`
+splits it into `tests/` (weak), `strong_tests/` (held out) and `naive/` (the
+plausible-but-wrong fix).
 """
 
 from __future__ import annotations
@@ -11,6 +14,8 @@ import argparse
 import json
 import shutil
 from pathlib import Path
+
+from task_suites import write_task_suites
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -1113,6 +1118,7 @@ def write_task(spec: dict[str, str]) -> None:
     (root / "tests" / f"test_{spec['module'][:-3]}.py").write_text(
         spec["tests"].lstrip("\n"), encoding="utf-8"
     )
+    write_task_suites(root, base_test=spec["tests"].lstrip("\n"))
     (root / "task.json").write_text(
         json.dumps(
             {

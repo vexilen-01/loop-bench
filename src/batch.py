@@ -45,6 +45,7 @@ RESULTS_FILE = "results.csv"
 CSV_FIELDS = (
     "task",
     "difficulty",
+    "suite",
     "success",
     "iterations",
     "tokens",
@@ -265,6 +266,7 @@ def write_results_csv(path: Path, tasks: Mapping[str, Mapping[str, object]]) -> 
                 {
                     "task": name,
                     "difficulty": entry.get("difficulty", ""),
+                    "suite": entry.get("suite", ""),
                     "success": "true" if entry.get("status") == "success" else "false",
                     "iterations": entry.get("iterations", 0),
                     "tokens": entry.get("tokens", 0),
@@ -301,6 +303,7 @@ def run_batch(
             {
                 "name": task.name,
                 "difficulty": task.difficulty,
+                "suite": task.suite,
                 "status": "pending",
                 "iterations": 0,
                 "tokens": 0,

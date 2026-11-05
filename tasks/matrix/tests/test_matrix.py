@@ -18,14 +18,6 @@ def test_transposing_twice_restores_the_input() -> None:
     assert transpose(transpose(rows)) == rows
 
 
-def test_identity_has_ones_on_the_diagonal() -> None:
-    assert identity(3) == [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
-
-
-def test_identity_of_size_one() -> None:
-    assert identity(1) == [[1]]
-
-
 def test_identity_of_size_zero() -> None:
     assert identity(0) == []
         

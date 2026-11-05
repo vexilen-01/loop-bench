@@ -19,15 +19,6 @@ def test_values_may_contain_equals_signs() -> None:
     assert parse_kv("token=a=b") == {"token": "a=b"}
 
 
-def test_missing_equals_sign_is_rejected() -> None:
-    with pytest.raises(ValueError):
-        parse_kv("a=1;broken")
-
-
-def test_formats_in_sorted_key_order() -> None:
-    assert format_kv({"b": "2", "a": "1"}) == "a=1; b=2"
-
-
 def test_formats_with_the_documented_separator() -> None:
     assert format_kv({"x": "9"}) == "x=9"
 

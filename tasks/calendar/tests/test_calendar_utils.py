@@ -17,10 +17,6 @@ def test_february_in_a_leap_year() -> None:
     assert days_in_month(2024, 2) == 29
 
 
-def test_february_in_a_non_leap_century() -> None:
-    assert days_in_month(1900, 2) == 28
-
-
 def test_february_in_a_leap_century() -> None:
     assert days_in_month(2000, 2) == 29
 

@@ -21,10 +21,6 @@ def test_empty_string() -> None:
     assert parse_ints("") == []
 
 
-def test_only_commas() -> None:
-    assert parse_ints(" , , ") == []
-
-
 def test_negative_numbers() -> None:
     assert parse_ints("-1, -2") == [-1, -2]
         

@@ -21,9 +21,3 @@ def test_empty_input() -> None:
 
 def test_works_with_strings() -> None:
     assert chunk("abcdefg", 3) == ["abc", "def", "g"]
-
-
-def test_rejects_a_non_positive_size() -> None:
-    with pytest.raises(ValueError):
-        chunk([1], 0)
-        

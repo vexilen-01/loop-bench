@@ -5,10 +5,6 @@ def test_collapses_duplicate_slashes() -> None:
     assert normalize("a//b") == "a/b"
 
 
-def test_drops_dot_segments() -> None:
-    assert normalize("./a/./b") == "a/b"
-
-
 def test_keeps_a_leading_slash() -> None:
     assert normalize("/a/b") == "/a/b"
 

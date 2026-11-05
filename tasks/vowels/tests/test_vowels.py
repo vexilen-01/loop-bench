@@ -9,10 +9,6 @@ def test_uppercase_vowels() -> None:
     assert count_vowels("BANANA") == 3
 
 
-def test_mixed_case() -> None:
-    assert count_vowels("Hello World") == 3
-
-
 def test_no_vowels() -> None:
     assert count_vowels("rhythm") == 0
 

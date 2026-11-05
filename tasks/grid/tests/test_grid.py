@@ -19,20 +19,6 @@ def test_setting_a_cell_updates_only_that_cell() -> None:
     assert grid == [[7, 0, 0], [0, 0, 0], [0, 0, 0]]
 
 
-def test_setting_a_cell_in_the_last_row() -> None:
-    grid = make_grid(2, 2, 0)
-    set_cell(grid, 1, 1, 5)
-
-    assert grid == [[0, 0], [0, 5]]
-
-
-def test_rows_are_not_the_same_object() -> None:
-    grid = make_grid(3, 1)
-
-    assert grid[0] is not grid[1]
-    assert grid[1] is not grid[2]
-
-
 def test_two_grids_do_not_share_rows() -> None:
     first = make_grid(2, 2)
     second = make_grid(2, 2)
