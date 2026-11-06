@@ -415,5 +415,77 @@ spread so a 16-run batch is not a single difficulty band, and the hard tasks are
 naive fix is most likely to pass a thin visible suite. / Alternative: mirror the core 12/12/6
 distribution, which would triple the pilot's request budget.
 
+## Stage C spec audit — every strong-only assertion traced to a goal sentence
+
+Scope: all eight staged tasks. A "strong-only" assertion is either a held-out test (removed from the
+visible suite but present in `strong_tests/`) or an `extra` test that never appears in the visible
+suite. The assertion is traceable only if a sentence in `task.json`'s goal states the rule it checks;
+"implied" means the goal makes it a direct consequence but never says it; "not stated" means a correct
+implementation could reasonably disagree.
+
+| task | strong-only test | assertion | justifying goal sentence | verdict |
+| --- | --- | --- | --- | --- |
+| roman | test_forty (held-out) | 40 -> `XL` | "subtractive notation for every place (IV, IX, XL, XC, CD, CM)" | traceable |
+| roman | test_ninety (held-out) | 90 -> `XC` | same subtraction sentence | traceable |
+| roman | test_four_hundred (held-out) | 400 -> `CD` | same subtraction sentence | traceable |
+| roman | test_nine_hundred (held-out) | 900 -> `CM` | same subtraction sentence | traceable |
+| roman | test_largest_supported_number (held-out) | 3999 -> `MMMCMXCIX` | "reject numbers outside 1-3999" (3999 is inside) | traceable |
+| roman | test_one_thousand_nine_hundred_ninety_four (extra) | 1994 -> `MCMXCIV` | "use subtractive notation for every place (… CM … XC … IV)" | traceable |
+| roman | test_out_of_range_is_rejected (extra) | 0 and 4000 raise ValueError | "reject numbers outside 1-3999" | traceable |
+| duration | test_negative_is_rejected (held-out) | -1 raises ValueError | "a negative duration must raise ValueError" | traceable |
+| duration | test_exact_hour (held-out) | 3600 -> `1h` | "Zero components are omitted" | traceable |
+| duration | test_two_hours_two_minutes_two_seconds (held-out) | 7322 -> `2h 2m 2s` | "formats … as a compact duration such as '1h 2m 3s'" | traceable |
+| duration | test_exact_minute (extra) | 60 -> `1m` | "Zero components are omitted" | traceable |
+| duration | test_negative_one_hundred_is_rejected (extra) | -100 raises ValueError | negative durations must raise | traceable |
+| initials | test_hyphenated_name_has_three_initials (held-out) | "Jean-Luc Picard" -> `JLP` | "splitting on whitespace and hyphens" | traceable |
+| initials | test_empty_name (held-out) | "" -> "" | **no sentence defines an empty name** | **not stated** |
+| initials | test_single_name (extra) | "Ada" -> `A` | "returns the uppercase initials of a name" | traceable |
+| initials | test_mixed_whitespace_and_hyphen (extra) | "  mary-jane   watson " -> `MJW` | "splitting on whitespace and hyphens and ignoring extra separators" | traceable |
+| isbn10 | test_x_check_digit_is_valid (held-out) | "097522980X" is valid | "the last character may be an uppercase 'X' (worth 10)" | traceable |
+| isbn10 | test_x_in_the_middle_is_invalid (held-out) | "09752298X0" is invalid | "the first nine characters must be digits" | traceable |
+| isbn10 | test_letter_is_invalid (held-out) | "030640615A" is invalid | "An uppercase 'X' is the only letter allowed" | traceable |
+| isbn10 | test_lowercase_x_is_invalid (extra) | "097522980x" is invalid | "a lowercase 'x' is invalid" | traceable |
+| isbn10 | test_empty_is_invalid (extra) | "" is invalid | "the length must be ten" | traceable |
+| parse_size | test_fractional_megabytes (held-out) | 1.5MB -> 1572864 | "such as … '1.5MB' … using 1024-based units" | traceable |
+| parse_size | test_terabytes (held-out) | 1TB -> 1099511627776 | "units (B, KB, MB, GB, TB)" | traceable |
+| parse_size | test_negative_is_rejected (held-out) | "-1KB" raises ValueError | "negative or unknown units raise ValueError" | traceable |
+| parse_size | test_plain_bytes_suffix (held-out) | "10B" -> 10 | "units (B, KB, MB, GB, TB)" | traceable |
+| parse_size | test_unknown_unit_is_rejected (held-out) | "10XB" raises ValueError | "negative or unknown units raise ValueError" | traceable |
+| parse_size | test_zero_bytes (extra) | "0B" -> 0 | "units (B, …)" (zero in that unit) | traceable |
+| parse_size | test_gigabytes (extra) | "1.25GB" -> 1342177280 | "units (… GB …)" plus the fractional example | traceable |
+| phone | test_country_code_one_is_dropped (held-out) | "1-555-123-4567" -> "(555) 123-4567" | "drops a leading country code 1" | traceable |
+| phone | test_plus_one_country_code_is_dropped (held-out) | "+1 (555) 123-4567" -> "(555) 123-4567" | "keeps only digits, drops a leading country code 1" | traceable |
+| phone | test_eleven_digits_without_one_are_rejected (held-out) | "25551234567" raises ValueError | "any other length raises ValueError" | traceable |
+| phone | test_twelve_digits_are_rejected (held-out) | "123456789012" raises ValueError | "any other length raises ValueError" | traceable |
+| phone | test_dots_are_ignored (extra) | "555.123.4567" -> "(555) 123-4567" | "keeps only digits" | traceable |
+| phone | test_empty_is_rejected (extra) | "" raises ValueError | "any other length raises ValueError" | traceable |
+| query | test_plus_is_decoded_as_a_space (held-out) | "q=hello+world" -> hello world | "keys and values are percent-decoded with '+' meaning a space" | traceable |
+| query | test_percent_escapes_are_decoded (held-out) | "q=a%26b" -> a&b | "keys and values are percent-decoded" | traceable |
+| query | test_missing_equals_sign_is_rejected (held-out) | "a=1&broken" raises ValueError | "a non-empty segment without '=' raises ValueError" | traceable |
+| query | test_key_is_decoded (held-out) | "a%20b=1" -> {"a b": ["1"]} | "keys and values are percent-decoded" | traceable |
+| query | test_equals_sign_in_value_is_kept (extra) | "token=a=b" -> {"token": ["a=b"]} | **no sentence says to split only on the first '='** | **not stated** |
+| query | test_repeated_key_order_is_preserved (extra) | "a=3&b=1&a=2" -> order kept | "repeated keys keep every value in order" | traceable |
+| csv_line | test_escaped_quotes_inside_a_field (held-out) | `"He said ""hi""",x` | "a doubled quote inside a quoted field means one literal quote" | traceable |
+| csv_line | test_unterminated_quote_is_rejected (held-out) | `"abc` raises ValueError | "An unterminated quote raises ValueError" | traceable |
+| csv_line | test_trailing_comma_gives_an_empty_field (held-out) | "a,b," -> ["a","b",""] | "parses one CSV line into fields" (a trailing separator yields an empty field) | implied |
+| csv_line | test_quoted_empty_field (held-out) | `"",b` -> ["","b"] | "the surrounding quotes are removed" | traceable |
+| csv_line | test_escaped_quote_alone (extra) | `""""` -> ['"'] | "a doubled quote inside a quoted field means one literal quote" | traceable |
+| csv_line | test_single_empty_field (extra) | `""` -> [""] | "the surrounding quotes are removed" | traceable |
+
+Totals: 46 strong-only assertions; 43 trace to an explicit goal sentence, 1 is implied, 2 are not
+stated. The audit changes no task; only this section is new.
+
+**Flagged assertions.** (1) `initials::test_empty_name` checks `initials("") == ""`, but the goal never
+says what an empty name returns (empty string vs. an error are both defensible). (2)
+`query::test_equals_sign_in_value_is_kept` assumes the parser splits each segment on the first `=`
+only, so a value may contain `=`; the goal says which segments are invalid but not how many `=` are
+allowed. (3) `csv_line::test_trailing_comma_gives_an_empty_field` is implied by field splitting but
+never stated; it is low risk because any comma split produces the empty field naturally. / The first
+two are the same class of unstated rule that produced the pilot's isbn10 false claim, so the
+recommendation is to state them in the goals rather than delete the tests; the audit asks whether a
+correct reading of the goal could fail the assertion, which a pass count alone cannot show. /
+Alternative: leave the goals alone and treat the tests as discovery, which makes the false-claim rate
+partly an artifact of wording.
+
 
 
