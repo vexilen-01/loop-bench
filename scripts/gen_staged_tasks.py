@@ -341,10 +341,11 @@ def test_mixed_whitespace_and_hyphen() -> None:
         "difficulty": "hard",
         "goal": (
             "isbn10.py validates ISBN-10 strings. Spaces and hyphens are ignored, the "
-            "length must be ten, the first nine characters must be digits, the last may "
-            "be 'X' (worth 10), and the weighted checksum must be divisible by 11. The "
-            "current version only checks the raw length. Make every test in tests/ "
-            "pass without editing anything under tests/."
+            "length must be ten, the first nine characters must be digits, and the last "
+            "character may be an uppercase 'X' (worth 10) or a digit. An uppercase 'X' is "
+            "the only letter allowed: a lowercase 'x' is invalid. The weighted checksum "
+            "must be divisible by 11. The current version only checks the raw length. Make "
+            "every test in tests/ pass without editing anything under tests/."
         ),
         "starter": '''
 def is_valid_isbn10(value):

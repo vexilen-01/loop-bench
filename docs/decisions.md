@@ -399,6 +399,14 @@ must run on a bare checkout and stay testable without a kernel; charts are prese
 computation, so they must not be the only way to get a number. / Alternative: compute everything in
 the notebook, which hides the method from `pytest` and pulls pandas into the core install.
 
+**`isbn10` states the uppercase-only `X` rule instead of relying on the strong suite.** The goal now
+says the last character may be an uppercase `'X'` or a digit and that a lowercase `'x'` is invalid.
+The strong test `test_lowercase_x_is_invalid` is unchanged and stays out of the visible suite. / The
+pilot's only false claim came from this task: the model accepted lowercase `x`, which the old wording
+did not forbid, so the strong suite was testing an unstated rule. Fixing the wording keeps the
+held-out check honest without making the visible suite a giveaway. / Alternative: drop the lowercase
+test, which would hide a real ambiguity rather than resolve it.
+
 
 
 **Staged tasks: one easy, four medium, three hard.** `initials` is easy; `roman`, `duration`,
