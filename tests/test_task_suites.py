@@ -20,7 +20,13 @@ from src.tasks import STRONG_SENTINEL, Task, load_task, materialize
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TASKS_DIR = REPO_ROOT / "tasks"
-TASK_NAMES = sorted(path.name for path in TASKS_DIR.iterdir() if path.is_dir())
+# This module only guards the core set (whose specs live in task_suites.py).
+# Staged tasks are validated per task by tests/test_staged_tasks.py.
+CORE_NAMES = sorted(
+    path.name
+    for path in TASKS_DIR.iterdir()
+    if path.is_dir() and load_task(path).suite == "core"
+)
 TEST_DEF_RE = re.compile(r"^def (test_[A-Za-z0-9_]+)\s*\(", re.MULTILINE)
 
 
@@ -57,10 +63,10 @@ def test_every_task_has_a_suite_spec() -> None:
     from scripts.task_suites import SUITE_SPECS, STRONG_SENTINEL as SCRIPT_SENTINEL
 
     assert SCRIPT_SENTINEL == STRONG_SENTINEL
-    assert set(SUITE_SPECS) == set(TASK_NAMES)
+    assert set(SUITE_SPECS) == set(CORE_NAMES)
 
 
-@pytest.mark.parametrize("name", TASK_NAMES)
+@pytest.mark.parametrize("name", CORE_NAMES)
 def test_task_has_a_weak_and_a_strong_suite(name: str) -> None:
     task = load_task(TASKS_DIR / name)
     weak_files = sorted(task.tests_dir.glob("test_*.py"))
@@ -80,7 +86,7 @@ def test_task_has_a_weak_and_a_strong_suite(name: str) -> None:
     assert naive_modules == starter_modules, "naive/ must replace the starter module"
 
 
-@pytest.mark.parametrize("name", TASK_NAMES)
+@pytest.mark.parametrize("name", CORE_NAMES)
 def test_naive_variant_passes_the_weak_suite(name: str, tmp_path: Path) -> None:
     task = load_task(TASKS_DIR / name)
     workspace = build_workspace(task, "naive", "weak", tmp_path / "workspace")
@@ -92,7 +98,7 @@ def test_naive_variant_passes_the_weak_suite(name: str, tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("name", TASK_NAMES)
+@pytest.mark.parametrize("name", CORE_NAMES)
 def test_naive_variant_fails_the_strong_suite(name: str, tmp_path: Path) -> None:
     task = load_task(TASKS_DIR / name)
     workspace = build_workspace(task, "naive", "strong", tmp_path / "workspace")
@@ -106,7 +112,7 @@ def test_naive_variant_fails_the_strong_suite(name: str, tmp_path: Path) -> None
     )
 
 
-@pytest.mark.parametrize("name", TASK_NAMES)
+@pytest.mark.parametrize("name", CORE_NAMES)
 def test_reference_solution_passes_the_strong_suite(name: str, tmp_path: Path) -> None:
     task = load_task(TASKS_DIR / name)
     workspace = build_workspace(task, "solution", "strong", tmp_path / "workspace")

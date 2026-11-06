@@ -35,13 +35,25 @@ def test_tasks_directory_has_the_three_starter_tasks() -> None:
     assert {"accounts", "ranges", "textstats"} <= set(TASK_NAMES)
 
 
-def test_task_set_has_thirty_tasks_across_three_difficulties() -> None:
-    difficulties = [load_task(TASKS_DIR / name).difficulty for name in TASK_NAMES]
+def test_task_set_has_thirty_core_tasks_across_three_difficulties() -> None:
+    core = [name for name in TASK_NAMES if load_task(TASKS_DIR / name).suite == "core"]
+    difficulties = [load_task(TASKS_DIR / name).difficulty for name in core]
 
-    assert len(TASK_NAMES) == 30
+    assert len(core) == 30
     assert difficulties.count("easy") == 12
     assert difficulties.count("medium") == 12
     assert difficulties.count("hard") == 6
+
+
+def test_staged_suite_has_eight_tasks() -> None:
+    staged = [
+        load_task(TASKS_DIR / name)
+        for name in TASK_NAMES
+        if load_task(TASKS_DIR / name).suite == "staged"
+    ]
+
+    assert len(staged) == 8
+    assert {task.difficulty for task in staged} == {"easy", "medium", "hard"}
 
 
 @pytest.mark.parametrize("name", TASK_NAMES)

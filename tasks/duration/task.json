@@ -1,0 +1,13 @@
+{
+  "name": "duration",
+  "goal": "duration.py formats a number of seconds as a compact duration such as '1h 2m 3s'. Zero components are omitted, zero seconds is '0s', and a negative duration must raise ValueError. The current version emits every component and mishandles the minute rollover. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium",
+  "suite": "staged"
+}

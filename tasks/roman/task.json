@@ -1,0 +1,13 @@
+{
+  "name": "roman",
+  "goal": "roman.py converts integers to Roman numerals. It must use subtractive notation for every place (IV, IX, XL, XC, CD, CM) and reject numbers outside 1-3999. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium",
+  "suite": "staged"
+}

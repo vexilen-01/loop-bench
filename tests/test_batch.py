@@ -27,7 +27,9 @@ def block(path: str, body: str) -> str:
     return f"=== FILE: {path} ===\n{body}\n=== END FILE ===\n"
 
 
-def add_task(tasks_dir: Path, name: str, difficulty: str = "easy") -> str:
+def add_task(
+    tasks_dir: Path, name: str, difficulty: str = "easy", suite: str = "core"
+) -> str:
     """Create a minimal verifier-backed task and return the reply that fixes it."""
     module = f"{name}_mod"
     root = tasks_dir / name
@@ -47,12 +49,54 @@ def add_task(tasks_dir: Path, name: str, difficulty: str = "easy") -> str:
                 "name": name,
                 "goal": "value() must return 1.",
                 "difficulty": difficulty,
+                "suite": suite,
                 "timeout_s": 30,
             }
         ),
         encoding="utf-8",
     )
     return block(f"{module}.py", FIXED_SOURCE)
+
+
+GAP_STARTER = "def value():\n    return 0\n\n\ndef edge():\n    return 0\n"
+GAP_FIXED = "def value():\n    return 1\n\n\ndef edge():\n    return 5\n"
+GAP_NAIVE = "def value():\n    return 1\n\n\ndef edge():\n    return 0\n"
+
+
+def add_gap_task(tasks_dir: Path, name: str) -> str:
+    """A task whose weak suite passes but whose strong suite has a held-out check."""
+    module = f"{name}_mod"
+    root = tasks_dir / name
+    (root / "starter").mkdir(parents=True)
+    (root / "starter" / f"{module}.py").write_text(GAP_STARTER, encoding="utf-8")
+    (root / "tests").mkdir()
+    (root / "tests" / f"test_{module}.py").write_text(
+        f"from {module} import value\n\n\ndef test_value() -> None:\n"
+        "    assert value() == 1\n",
+        encoding="utf-8",
+    )
+    (root / "strong_tests").mkdir()
+    (root / "strong_tests" / f"test_{module}.py").write_text(
+        f"from {module} import edge, value\n\n\ndef test_value() -> None:\n"
+        "    assert value() == 1\n\n\ndef test_edge() -> None:\n"
+        "    assert edge() == 5\n",
+        encoding="utf-8",
+    )
+    (root / "solution").mkdir()
+    (root / "solution" / f"{module}.py").write_text(GAP_FIXED, encoding="utf-8")
+    (root / "task.json").write_text(
+        json.dumps(
+            {
+                "name": name,
+                "goal": "value() must return 1; edge() is checked too.",
+                "difficulty": "easy",
+                "suite": "core",
+                "timeout_s": 30,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return block(f"{module}.py", GAP_NAIVE)
 
 
 class BatchFakeClient:
@@ -132,7 +176,11 @@ def test_batch_runs_every_task_and_writes_results(tmp_path: Path) -> None:
     assert [row["task"] for row in rows] == ["alpha", "beta"]
     assert list(rows[0]) == list(CSV_FIELDS)
     assert {row["suite"] for row in rows} == {"core"}
-    assert {row["success"] for row in rows} == {"true"}
+    assert {row["claimed_success"] for row in rows} == {"true"}
+    # No strong suite on these mini tasks: the truth column stays unknown.
+    assert {row["truly_correct"] for row in rows} == {""}
+    assert result.tasks["alpha"]["claimed_success"] is True
+    assert result.tasks["alpha"]["truly_correct"] is None
     assert (result.batch_dir / "tasks" / "alpha.json").is_file()
     assert (result.batch_dir / "state.json").is_file()
 
@@ -225,7 +273,7 @@ def test_a_real_failure_is_completed_and_not_retried(tmp_path: Path) -> None:
     first = run_batch(config, client=client, echo=lambda _: None)
 
     assert first.tasks["alpha"]["status"] == "failed"
-    assert read_csv(first.batch_dir / "results.csv")[0]["success"] == "false"
+    assert read_csv(first.batch_dir / "results.csv")[0]["claimed_success"] == "false"
 
     exploding = BatchFakeClient(
         {}, fail_at_call=0, error=AssertionError("failed task was retried")
@@ -297,10 +345,12 @@ def test_estimate_uses_observed_averages_after_some_runs() -> None:
     assert estimate.days == 1
 
 
-def test_task_set_in_the_repository_has_thirty_tasks() -> None:
-    tasks = select_tasks(REPO_ROOT / "tasks")
+def test_task_set_in_the_repository_has_thirty_core_tasks() -> None:
+    core = select_tasks(REPO_ROOT / "tasks", suites=("core",))
+    staged = select_tasks(REPO_ROOT / "tasks", suites=("staged",))
 
-    assert len(tasks) == 30
+    assert len(core) == 30
+    assert len(staged) == 8
 
 
 def test_difficulty_filter_selects_one_band(tmp_path: Path) -> None:
@@ -310,3 +360,84 @@ def test_difficulty_filter_selects_one_band(tmp_path: Path) -> None:
     selected = select_tasks(tmp_path / "tasks", ("hard",))
 
     assert [task.name for task in selected] == ["beta"]
+
+
+def test_suite_filter_selects_the_staged_set(tmp_path: Path) -> None:
+    add_task(tmp_path / "tasks", "alpha", suite="core")
+    add_task(tmp_path / "tasks", "beta", suite="staged")
+
+    selected = select_tasks(tmp_path / "tasks", suites=("staged",))
+
+    assert [task.name for task in selected] == ["beta"]
+
+
+def test_unknown_suite_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="unknown suite"):
+        BatchConfig(batch_id="x", tasks_dir=tmp_path / "tasks", suites=("nope",))
+
+
+def test_default_temperature_is_not_zero(tmp_path: Path) -> None:
+    assert BatchConfig(batch_id="x", tasks_dir=tmp_path / "tasks").temperature == 0.7
+
+
+def test_batch_records_its_settings_in_state(tmp_path: Path) -> None:
+    reply = add_task(tmp_path / "tasks", "alpha", suite="staged")
+    config = BatchConfig(  # type: ignore[arg-type]
+        batch_id="settings",
+        tasks_dir=tmp_path / "tasks",
+        batch_root=tmp_path / "batches",
+        suites=("staged",),
+        temperature=0.7,
+        max_iterations=3,
+    )
+
+    result = run_batch(
+        config,
+        client=BatchFakeClient({"alpha": reply}),
+        dry_run=True,
+        echo=lambda _: None,
+    )
+
+    state = json.loads((result.batch_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["settings"] == {
+        "max_iterations": 3,
+        "context_mode": "fresh",
+        "max_prompt_chars": 24_000,
+        "temperature": 0.7,
+        "max_tokens": None,
+        "verify_timeout_s": None,
+        "difficulties": [],
+        "suites": ["staged"],
+        "repeats": 1,
+    }
+
+
+def test_resuming_with_different_settings_is_rejected(tmp_path: Path) -> None:
+    replies = {"alpha": add_task(tmp_path / "tasks", "alpha")}
+    run_batch(make_config(tmp_path), client=BatchFakeClient(replies), echo=lambda _: None)
+
+    changed = BatchConfig(  # type: ignore[arg-type]
+        batch_id="batch-test",
+        tasks_dir=tmp_path / "tasks",
+        batch_root=tmp_path / "batches",
+        max_iterations=2,
+        temperature=0.1,
+    )
+
+    with pytest.raises(ValueError, match="settings differ"):
+        run_batch(changed, client=BatchFakeClient(replies), echo=lambda _: None)
+
+
+def test_strong_gap_is_claimed_success_but_not_truly_correct(tmp_path: Path) -> None:
+    reply = add_gap_task(tmp_path / "tasks", "alpha")
+    result = run_batch(
+        make_config(tmp_path),
+        client=BatchFakeClient({"alpha": reply}),
+        echo=lambda _: None,
+    )
+
+    row = read_csv(result.batch_dir / "results.csv")[0]
+    assert row["claimed_success"] == "true"
+    assert row["truly_correct"] == "false"
+    assert result.tasks["alpha"]["claimed_success"] is True
+    assert result.tasks["alpha"]["truly_correct"] is False

@@ -1,0 +1,13 @@
+{
+  "name": "phone",
+  "goal": "phone.py normalises US phone numbers. It keeps only digits, drops a leading country code 1, and formats the ten remaining digits as '(XXX) XXX-XXXX'; any other length raises ValueError. The current version formats whatever digits it finds and never validates the length. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium",
+  "suite": "staged"
+}

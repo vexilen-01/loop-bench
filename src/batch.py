@@ -32,11 +32,12 @@ from src.llm import LLMClient
 from src.loop import (
     DEFAULT_MAX_ITERATIONS,
     DEFAULT_MAX_PROMPT_CHARS,
+    DEFAULT_TEMPERATURE,
     RunConfig,
     RunResult,
     run_task,
 )
-from src.tasks import DIFFICULTIES, Task, TaskError, load_task
+from src.tasks import DIFFICULTIES, SUITES, Task, TaskError, load_task
 
 DEFAULT_TASKS_DIR = REPO_ROOT / "tasks"
 DEFAULT_BATCH_ROOT = REPO_ROOT / "results" / "batches"
@@ -46,7 +47,8 @@ CSV_FIELDS = (
     "task",
     "difficulty",
     "suite",
-    "success",
+    "claimed_success",
+    "truly_correct",
     "iterations",
     "tokens",
     "requests",
@@ -70,10 +72,11 @@ class BatchConfig:
     tasks_dir: Path = DEFAULT_TASKS_DIR
     batch_root: Path = DEFAULT_BATCH_ROOT
     difficulties: tuple[str, ...] = ()
+    suites: tuple[str, ...] = ()
     max_iterations: int = DEFAULT_MAX_ITERATIONS
     context_mode: str = "fresh"
     max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS
-    temperature: float = 0.0
+    temperature: float = DEFAULT_TEMPERATURE
     max_tokens: int | None = None
     verify_timeout_s: float | None = None
 
@@ -83,6 +86,9 @@ class BatchConfig:
         unknown = set(self.difficulties) - set(DIFFICULTIES)
         if unknown:
             raise ValueError(f"unknown difficulty: {', '.join(sorted(unknown))}")
+        unknown = set(self.suites) - set(SUITES)
+        if unknown:
+            raise ValueError(f"unknown suite: {', '.join(sorted(unknown))}")
         # Reuse RunConfig's validation for the loop settings.
         RunConfig(
             max_iterations=self.max_iterations,
@@ -125,16 +131,20 @@ class BatchRunResult:
 def select_tasks(
     tasks_dir: Path | str = DEFAULT_TASKS_DIR,
     difficulties: Sequence[str] = (),
+    suites: Sequence[str] = (),
 ) -> list[Task]:
-    """Load every task folder, optionally filtered by difficulty, name-sorted."""
+    """Load every task folder, optionally filtered by difficulty and suite."""
     root = Path(tasks_dir)
-    wanted = set(difficulties)
+    wanted_difficulties = set(difficulties)
+    wanted_suites = set(suites)
     selected: list[Task] = []
     for path in sorted(root.iterdir()):
         if not path.is_dir() or not (path / "task.json").is_file():
             continue
         task = load_task(path)
-        if wanted and task.difficulty not in wanted:
+        if wanted_difficulties and task.difficulty not in wanted_difficulties:
+            continue
+        if wanted_suites and task.suite not in wanted_suites:
             continue
         selected.append(task)
     return selected
@@ -262,12 +272,17 @@ def write_results_csv(path: Path, tasks: Mapping[str, Mapping[str, object]]) -> 
         for name, entry in tasks.items():
             if str(entry.get("status")) not in COMPLETED_STATUSES:
                 continue
+            claimed = entry.get("claimed_success")
+            if claimed is None:
+                claimed = entry.get("status") == "success"
+            truly = entry.get("truly_correct")
             writer.writerow(
                 {
                     "task": name,
                     "difficulty": entry.get("difficulty", ""),
                     "suite": entry.get("suite", ""),
-                    "success": "true" if entry.get("status") == "success" else "false",
+                    "claimed_success": "true" if claimed else "false",
+                    "truly_correct": "" if truly is None else ("true" if truly else "false"),
                     "iterations": entry.get("iterations", 0),
                     "tokens": entry.get("tokens", 0),
                     "requests": entry.get("requests", 0),
@@ -275,6 +290,22 @@ def write_results_csv(path: Path, tasks: Mapping[str, Mapping[str, object]]) -> 
                 }
             )
     os.replace(tmp, path)
+
+
+def batch_settings(config: BatchConfig) -> dict[str, object]:
+    """The experiment knobs recorded in `state.json` so a run is reproducible."""
+    return {
+        "max_iterations": config.max_iterations,
+        "context_mode": config.context_mode,
+        "max_prompt_chars": config.max_prompt_chars,
+        "temperature": config.temperature,
+        "max_tokens": config.max_tokens,
+        "verify_timeout_s": config.verify_timeout_s,
+        "difficulties": list(config.difficulties),
+        "suites": list(config.suites),
+        # v1 runs every task once; Stage C adds repetitions as separate batches.
+        "repeats": 1,
+    }
 
 
 def run_batch(
@@ -293,7 +324,16 @@ def run_batch(
     state["updated_at"] = now_iso()
     tasks_state: dict[str, dict[str, object]] = state["tasks"]  # type: ignore[assignment]
 
-    selected = select_tasks(config.tasks_dir, config.difficulties)
+    settings = batch_settings(config)
+    previous = state.get("settings")
+    if previous is not None and previous != settings:
+        raise ValueError(
+            "batch settings differ from the recorded state.json; "
+            "use a new --batch-id instead of mixing experiments"
+        )
+    state["settings"] = settings
+
+    selected = select_tasks(config.tasks_dir, config.difficulties, config.suites)
     if not selected:
         raise TaskError(f"no tasks found in {config.tasks_dir}")
 
@@ -305,6 +345,8 @@ def run_batch(
                 "difficulty": task.difficulty,
                 "suite": task.suite,
                 "status": "pending",
+                "claimed_success": None,
+                "truly_correct": None,
                 "iterations": 0,
                 "tokens": 0,
                 "requests": 0,
@@ -375,6 +417,8 @@ def run_batch(
         entry.update(
             {
                 "status": status,
+                "claimed_success": result.claimed_success,
+                "truly_correct": result.truly_correct,
                 "iterations": result.iterations,
                 "tokens": result.total_tokens,
                 "requests": result.requests,
@@ -443,10 +487,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=[],
         help="only run this difficulty (repeatable)",
     )
+    parser.add_argument(
+        "--suite",
+        action="append",
+        choices=SUITES,
+        default=[],
+        help="only run this suite (repeatable)",
+    )
     parser.add_argument("--max-iterations", type=int, default=DEFAULT_MAX_ITERATIONS)
     parser.add_argument("--context", choices=("fresh", "persistent"), default="fresh")
     parser.add_argument("--max-prompt-chars", type=int, default=DEFAULT_MAX_PROMPT_CHARS)
-    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--temperature", type=float, default=DEFAULT_TEMPERATURE)
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--verify-timeout", type=float, default=None)
     parser.add_argument("--rpm", type=int, default=None, help="requests/minute pacing; 0 disables")
@@ -460,6 +511,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             tasks_dir=args.tasks_dir,
             batch_root=args.results_dir,
             difficulties=tuple(args.difficulty),
+            suites=tuple(args.suite),
             max_iterations=args.max_iterations,
             context_mode=args.context,
             max_prompt_chars=args.max_prompt_chars,

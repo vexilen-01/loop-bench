@@ -1,0 +1,13 @@
+{
+  "name": "initials",
+  "goal": "initials.py returns the uppercase initials of a name, splitting on whitespace and hyphens and ignoring extra separators. The current version splits only on single spaces, keeps the original case and crashes on repeated spaces. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "easy",
+  "suite": "staged"
+}

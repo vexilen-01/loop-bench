@@ -1,0 +1,13 @@
+{
+  "name": "isbn10",
+  "goal": "isbn10.py validates ISBN-10 strings. Spaces and hyphens are ignored, the length must be ten, the first nine characters must be digits, the last may be 'X' (worth 10), and the weighted checksum must be divisible by 11. The current version only checks the raw length. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "hard",
+  "suite": "staged"
+}

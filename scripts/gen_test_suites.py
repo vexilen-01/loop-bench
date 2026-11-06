@@ -16,6 +16,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from gen_staged_tasks import STAGED_SPECS
 from task_suites import SUITE_SPECS, write_task_suites
 
 REPO = Path(__file__).resolve().parents[1]
@@ -23,7 +24,13 @@ REPO = Path(__file__).resolve().parents[1]
 
 def main() -> int:
     tasks_dir = REPO / "tasks"
-    task_dirs = sorted(path for path in tasks_dir.iterdir() if path.is_dir())
+    # Staged tasks are written whole by `gen_staged_tasks.py`; their weak/strong
+    # split lives in that table, so this script only owns the core set.
+    task_dirs = sorted(
+        path
+        for path in tasks_dir.iterdir()
+        if path.is_dir() and path.name not in STAGED_SPECS
+    )
     names = {path.name for path in task_dirs}
     missing = sorted(names - set(SUITE_SPECS))
     unknown = sorted(set(SUITE_SPECS) - names)

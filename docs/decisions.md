@@ -293,4 +293,53 @@ Raw batches stay gitignored. / Phase 2 measured "can the loop fix these tasks", 
 know when it is wrong", so mixing the rows into a Phase 3 success table would change the question
 mid-answer. / Alternative: delete the Phase 2 output, which throws away the baseline evidence.
 
+## Phase 3 — staged pilot set and batch plumbing
+
+**The eight staged tasks are generated whole by `scripts/gen_staged_tasks.py`.** Each entry holds the
+starter, solution, naive variant, full test file, held-out test names and strong-only checks, and the
+script writes `tasks/<name>/` with `suite: "staged"`. `scripts/gen_test_suites.py` now skips staged
+tasks entirely; the core set still comes from `scripts/task_suites.py`. / Two generators with one
+owner each keep the staged set reviewable as a single table and avoid a staged task being rewritten
+with a spec that does not exist. / Alternative: add staged tasks to `SUITE_SPECS`, which mixes the
+pilot set into the core maintenance path.
+
+**Staged tasks are validated per task, not just as a count.** `tests/test_staged_tasks.py` runs, for
+each of the eight tasks: the starter must fail the weak suite, the naive variant must pass weak and
+fail strong (a real failure, not a collection error), and the solution must pass both suites.
+`tests/test_task_suites.py` now asserts its spec set against the core tasks only. / A staged task
+that starts green or has no working solution would quietly bias the pilot; naming the task in the
+failure makes the repair obvious. / Alternative: reuse the core parametrisation over every `tasks/`
+folder, which would fail on staged names missing from `SUITE_SPECS`.
+
+**`select_tasks` and the batch CLI take a repeatable `--suite` filter (`core` or `staged`).** The
+filter is independent of `--difficulty`, and an unknown suite is rejected when `BatchConfig` is
+built. / The pilot must run exactly the staged set without relying on folder names or a hand-written
+task list. / Alternative: a separate `tasks-staged/` root, which duplicates the loader and the
+materialisation safety checks.
+
+**`results.csv` records `claimed_success` and `truly_correct` instead of one `success` column.**
+`claimed_success` is the visible (weak) verifier verdict; `truly_correct` is the held-out verdict and
+is the empty string when the task has no strong suite. Both are also stored in `state.json` and each
+`tasks/<name>.json`. / Phase 3's headline number is the gap between the two, and collapsing them
+would make a confident wrong answer indistinguishable from a correct one. The blank keeps "no strong
+suite" distinct from "strong suite failed". / Alternative: keep `success` and add an optional column
+only for the pilot, which forces every analysis script to know which schema a batch used.
+
+**Temperature defaults to 0.7, and a batch records every experiment knob in `state.json`.**
+`RunConfig`, `BatchConfig` and both CLIs share `DEFAULT_TEMPERATURE = 0.7`. `state.json` gains a
+`settings` object (max iterations, context mode, prompt budget, temperature, max tokens, verify
+timeout, suites, difficulties, `repeats`) and resuming a batch with different settings is rejected;
+use a new `--batch-id`. / Greedy decoding hides sampling variance and makes a one-shot pilot look
+more deterministic than the experiment is, while silently changing settings on resume would mix two
+experiments under one id. `repeats` is fixed at 1 for the pilot; Stage C adds repetitions as
+separate batches. / Alternative: keep temperature 0.0 until Stage C, or let resume overwrite the
+recorded settings, which loses the only evidence of how the earlier rows were produced.
+
+**Staged tasks: one easy, four medium, three hard.** `initials` is easy; `roman`, `duration`,
+`parse_size` and `phone` are medium; `isbn10`, `query` and `csv_line` are hard. / The pilot needs a
+spread so a 16-run batch is not a single difficulty band, and the hard tasks are the ones where a
+naive fix is most likely to pass a thin visible suite. / Alternative: mirror the core 12/12/6
+distribution, which would triple the pilot's request budget.
+
+
 

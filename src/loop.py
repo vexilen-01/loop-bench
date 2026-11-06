@@ -41,6 +41,7 @@ from src.tasks import (
 DEFAULT_MAX_ITERATIONS = 5
 DEFAULT_TOKEN_CAP = 50_000
 DEFAULT_MAX_PROMPT_CHARS = 24_000
+DEFAULT_TEMPERATURE = 0.7
 DEFAULT_RUN_ROOT = REPO_ROOT / "results" / "runs"
 VERIFY_OUTPUT_LIMIT = 4_000
 CONTEXT_MODES = ("fresh", "persistent")
@@ -83,7 +84,7 @@ class RunConfig:
     max_requests: int | None = None
     context_mode: str = "fresh"
     no_progress_limit: int = 2
-    temperature: float = 0.0
+    temperature: float = DEFAULT_TEMPERATURE
     max_tokens: int | None = None
     max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS
     verify_timeout_s: float | None = None
@@ -698,7 +699,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-requests", type=int, default=None)
     parser.add_argument("--context", choices=CONTEXT_MODES, default="fresh")
     parser.add_argument("--no-progress-limit", type=int, default=2)
-    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--temperature", type=float, default=DEFAULT_TEMPERATURE)
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-prompt-chars", type=int, default=DEFAULT_MAX_PROMPT_CHARS)
     parser.add_argument("--verify-timeout", type=float, default=None)

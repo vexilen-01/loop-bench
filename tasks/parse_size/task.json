@@ -1,0 +1,13 @@
+{
+  "name": "parse_size",
+  "goal": "parse_size.py converts strings such as '10KB' or '1.5MB' to bytes using 1024-based units (B, KB, MB, GB, TB), case-insensitively. A bare number means bytes, whitespace is ignored, and negative or unknown units raise ValueError. The current version only handles bare integers. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "medium",
+  "suite": "staged"
+}
