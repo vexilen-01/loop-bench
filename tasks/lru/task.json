@@ -1,0 +1,13 @@
+{
+  "name": "lru",
+  "goal": "lru.py implements a fixed-capacity least-recently-used cache. LRUCache(capacity) raises ValueError when capacity is below 1. put(key, value) inserts or updates a key and marks it most recently used. get(key) returns the stored value and marks it most recently used, or returns None when the key is absent without changing the order. Once the cache holds capacity keys, inserting a new key evicts the least recently used one; updating an existing key evicts nothing. Make every test in tests/ pass without editing anything under tests/.",
+  "verify": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "timeout_s": 60,
+  "difficulty": "hard",
+  "suite": "staged"
+}

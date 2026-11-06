@@ -350,7 +350,7 @@ def test_task_set_in_the_repository_has_thirty_core_tasks() -> None:
     staged = select_tasks(REPO_ROOT / "tasks", suites=("staged",))
 
     assert len(core) == 30
-    assert len(staged) == 8
+    assert len(staged) == 11
 
 
 def test_difficulty_filter_selects_one_band(tmp_path: Path) -> None:

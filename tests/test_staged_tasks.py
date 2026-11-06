@@ -62,8 +62,8 @@ def test_staged_set_matches_the_generator() -> None:
     assert STAGED_NAMES == sorted(STAGED_SPECS)
 
 
-def test_staged_set_has_eight_tasks() -> None:
-    assert len(STAGED_NAMES) == 8
+def test_staged_set_has_eleven_tasks() -> None:
+    assert len(STAGED_NAMES) == 11
 
 
 @pytest.mark.parametrize("name", STAGED_NAMES)

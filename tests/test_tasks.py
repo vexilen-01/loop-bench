@@ -45,14 +45,14 @@ def test_task_set_has_thirty_core_tasks_across_three_difficulties() -> None:
     assert difficulties.count("hard") == 6
 
 
-def test_staged_suite_has_eight_tasks() -> None:
+def test_staged_suite_has_eleven_tasks() -> None:
     staged = [
         load_task(TASKS_DIR / name)
         for name in TASK_NAMES
         if load_task(TASKS_DIR / name).suite == "staged"
     ]
 
-    assert len(staged) == 8
+    assert len(staged) == 11
     assert {task.difficulty for task in staged} == {"easy", "medium", "hard"}
 
 
