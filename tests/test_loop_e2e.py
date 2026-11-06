@@ -61,13 +61,22 @@ def make_task(
 class FakeClient:
     """Scripted stand-in for LLMClient: one reply per chat() call."""
 
-    def __init__(self, *replies: str, prompt_tokens: int = 40, completion_tokens: int = 10) -> None:
+    def __init__(
+        self,
+        *replies: str,
+        prompt_tokens: int = 40,
+        completion_tokens: int = 10,
+        token_wait_s: float = 0.0,
+        throttle_wait_s: float = 0.0,
+    ) -> None:
         self.replies = list(replies)
         self.calls: list[list[dict[str, str]]] = []
         self.settings = SimpleNamespace(provider="fake", model="fake-model", daily_request_cap=200)
         self.backend = SimpleNamespace(name="fake")
         self._prompt_tokens = prompt_tokens
         self._completion_tokens = completion_tokens
+        self._token_wait_s = token_wait_s
+        self._throttle_wait_s = throttle_wait_s
 
     def chat(self, messages, *, temperature=0.0, max_tokens=None):  # noqa: ANN001
         self.calls.append([dict(message) for message in messages])
@@ -78,8 +87,10 @@ class FakeClient:
             model="fake-model",
             prompt_tokens=self._prompt_tokens,
             completion_tokens=self._completion_tokens,
-            latency_s=0.01,
+            latency_s=0.01 + self._token_wait_s + self._throttle_wait_s,
             attempts=1,
+            token_wait_s=self._token_wait_s,
+            throttle_wait_s=self._throttle_wait_s,
         )
 
 
@@ -118,6 +129,30 @@ def test_fixes_the_task_and_logs_the_iteration(tmp_path: Path) -> None:
         assert record["applied"] == ["mathx.py"]
         assert record["verify"]["passed"] is True
         assert record["stop_reason"] == "success"
+
+
+def test_pacing_waits_are_logged_separately_from_model_latency(tmp_path: Path) -> None:
+    task = make_task(tmp_path)
+    client = FakeClient(
+        block("mathx.py", FIXED_SOURCE), token_wait_s=2.0, throttle_wait_s=0.5
+    )
+
+    with run_loop(task, client, tmp_path, max_iterations=1) as result:
+        summary = json.loads((result.run_dir / "summary.json").read_text(encoding="utf-8"))
+        record = json.loads(
+            (result.run_dir / "iterations.jsonl").read_text(encoding="utf-8").splitlines()[0]
+        )
+
+        assert result.token_wait_s == 2.0
+        assert result.throttle_wait_s == 0.5
+        assert result.llm_latency_s == pytest.approx(2.51)
+        assert result.model_latency_s == pytest.approx(0.01)
+        assert summary["result"]["token_wait_s"] == 2.0
+        assert summary["result"]["throttle_wait_s"] == 0.5
+        assert summary["result"]["model_latency_s"] == pytest.approx(0.01)
+        assert record["token_wait_s"] == 2.0
+        assert record["throttle_wait_s"] == 0.5
+        assert record["model_latency_s"] == pytest.approx(0.01)
 
 
 def test_takes_several_iterations_when_the_first_fix_is_wrong(tmp_path: Path) -> None:

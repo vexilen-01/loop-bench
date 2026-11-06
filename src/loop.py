@@ -158,6 +158,9 @@ class IterationLog:
     latency_s: float
     attempts: int
     stop_reason: str | None
+    token_wait_s: float = 0.0
+    throttle_wait_s: float = 0.0
+    model_latency_s: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -184,10 +187,18 @@ class RunResult:
     error: str | None = None
     error_kind: str | None = None
     strong: VerifyResult | None = None
+    token_wait_s: float = 0.0
+    throttle_wait_s: float = 0.0
+    llm_latency_s: float = 0.0
 
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
+
+    @property
+    def model_latency_s(self) -> float:
+        """Provider time only: the sum of call latencies minus pacing sleeps."""
+        return max(0.0, self.llm_latency_s - self.token_wait_s - self.throttle_wait_s)
 
     @property
     def claimed_success(self) -> bool:
@@ -448,6 +459,7 @@ def run_task(
 
     logs: list[IterationLog] = []
     prompt_tokens = completion_tokens = requests_made = 0
+    token_wait_s = throttle_wait_s = llm_latency_s = 0.0
     previous_output = baseline.output
     repeated_failure = 0
     conversation: list[dict[str, str]] = []
@@ -489,6 +501,9 @@ def run_task(
                 prompt_tokens += response.prompt_tokens
                 completion_tokens += response.completion_tokens
                 requests_made += response.attempts
+                token_wait_s += response.token_wait_s
+                throttle_wait_s += response.throttle_wait_s
+                llm_latency_s += response.latency_s
 
                 applied, rejected = parse_and_apply(workspace, response.text)
                 verify = run_verify(task, workspace, timeout_s=config.verify_timeout_s)
@@ -526,6 +541,9 @@ def run_task(
                     latency_s=round(response.latency_s, 3),
                     attempts=response.attempts,
                     stop_reason=stop_reason.value if stop_reason else None,
+                    token_wait_s=round(response.token_wait_s, 3),
+                    throttle_wait_s=round(response.throttle_wait_s, 3),
+                    model_latency_s=round(response.model_latency_s, 3),
                 )
                 logs.append(log)
                 _append_jsonl(run_dir / "iterations.jsonl", log.to_dict())
@@ -586,6 +604,9 @@ def run_task(
         error=error,
         error_kind=error_kind,
         strong=strong,
+        token_wait_s=round(token_wait_s, 3),
+        throttle_wait_s=round(throttle_wait_s, 3),
+        llm_latency_s=round(llm_latency_s, 3),
     )
     _write_summary(run_dir, task, config, client, result, run_id)
     return result
@@ -624,6 +645,10 @@ def _write_summary(
             "total_tokens": result.total_tokens,
             "requests": result.requests,
             "wall_time_s": result.wall_time_s,
+            "llm_latency_s": round(result.llm_latency_s, 3),
+            "token_wait_s": round(result.token_wait_s, 3),
+            "throttle_wait_s": round(result.throttle_wait_s, 3),
+            "model_latency_s": round(result.model_latency_s, 3),
             "error": result.error,
             "error_kind": result.error_kind,
         },

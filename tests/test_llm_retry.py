@@ -260,10 +260,12 @@ def test_pacing_waits_between_requests(tmp_path: Path) -> None:
         backend, tracker=tracker, rpm=60, wall_clock=lambda: 100.4
     )
 
-    client.chat([{"role": "user", "content": "hi"}])
+    response = client.chat([{"role": "user", "content": "hi"}])
 
     assert slept == [pytest.approx(0.6)]
     assert client.throttle_waits == [pytest.approx(0.6)]
+    assert response.throttle_wait_s == pytest.approx(0.6)
+    assert response.token_wait_s == 0.0
     assert client.min_interval_s == 1.0
 
 
@@ -363,11 +365,14 @@ def test_waits_for_the_minute_window_before_exceeding_tpm(tmp_path: Path) -> Non
         backend, tracker=tracker, tpm=8_000, wall_clock=lambda: 100.5
     )
 
-    client.chat([{"role": "user", "content": "hi"}])
+    response = client.chat([{"role": "user", "content": "hi"}])
 
     # 7000 used + estimated prompt/reply > 8000, so wait out the 60s window
     assert slept == [pytest.approx(59.5)]
     assert client.token_waits == [pytest.approx(59.5)]
+    assert response.token_wait_s == pytest.approx(59.5)
+    assert response.throttle_wait_s == 0.0
+    assert response.model_latency_s >= 0.0
     assert len(backend.calls) == 1
 
 

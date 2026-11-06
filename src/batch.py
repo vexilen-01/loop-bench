@@ -335,6 +335,22 @@ def run_batch(
     state["updated_at"] = now_iso()
     tasks_state: dict[str, dict[str, object]] = state["tasks"]  # type: ignore[assignment]
 
+    # One batch id belongs to one provider/model, just like one settings object.
+    # Analysis joins the CSV to state.json, which would otherwise have no model.
+    provider = str(client.settings.provider)
+    model = str(client.settings.model)
+    previous_provider = state.get("provider")
+    previous_model = state.get("model")
+    if (previous_provider is not None and previous_provider != provider) or (
+        previous_model is not None and previous_model != model
+    ):
+        raise ValueError(
+            "batch was recorded for a different provider/model "
+            f"({previous_provider}/{previous_model}); use a new --batch-id"
+        )
+    state["provider"] = provider
+    state["model"] = model
+
     settings = batch_settings(config)
     previous = state.get("settings")
     if previous is not None and previous != settings:

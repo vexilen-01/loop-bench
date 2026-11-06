@@ -358,6 +358,32 @@ estimate with no sense of variance, and the obvious alternative (repeats inside 
 fit the current schema without duplicating task ids. / Alternative: encode repeats as an in-batch
 counter, which complicates resume and the CSV key without improving this pilot.
 
+## Stage C — provenance, pacing and repeat batches
+
+**A batch records its provider and model, and refuses to resume under a different one.**
+`state.json` now stores `provider` and `model` next to the existing `settings`, and `run_batch`
+raises if either differs on resume. The CSV itself has no model column, so analysis joins each
+batch's rows to its state file. / Batch ids encode the model, but a typo in `MODEL` would otherwise
+silently merge two models into one repeat group. / Alternative: infer the model from each run's
+`summary.json`, which turns a simple group-by into a glob over thousands of files.
+
+**Pacing waits are recorded separately from provider latency.** `LLMResponse` gains `token_wait_s`
+and `throttle_wait_s`, `IterationLog` records them plus `model_latency_s`, and `summary.json` puts
+`llm_latency_s`, `token_wait_s`, `throttle_wait_s` and `model_latency_s` under `result`. / The TPM
+limiter sleeps *inside* `chat()` before the HTTP request, so `latency_s` alone made the sixth task
+of every batch look like a 40-second provider call (the pilot's `phone`). Wall time and model time
+answer different questions and must not be conflated. / Alternative: change `latency_s` to exclude
+waits, which would break the meaning of the existing field and hide pacing cost entirely.
+
+**Stage C batches are `v2-<model>-r<i>` and `scripts/phase3_plan.py` owns the commands.**
+The script prints the copy-pasteable PowerShell (one loop per model per day) with
+`if ($LASTEXITCODE -ne 0) { break }` after every batch call, and `--verify` audits existing `v2-*`
+batches for identical settings and missing repeats. `pilot-*` batches are excluded by prefix. /
+Twenty commands are too many to keep in sync by hand, and the pilot schema (`pilot-a`/`pilot-b`,
+one pass) must never be pooled with the ten-repeat Stage C groups. / Alternative: document the
+commands in the README, where they drift silently.
+
+
 **Staged tasks: one easy, four medium, three hard.** `initials` is easy; `roman`, `duration`,
 `parse_size` and `phone` are medium; `isbn10`, `query` and `csv_line` are hard. / The pilot needs a
 spread so a 16-run batch is not a single difficulty band, and the hard tasks are the ones where a

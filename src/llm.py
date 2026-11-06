@@ -73,10 +73,17 @@ class LLMResponse:
     completion_tokens: int
     latency_s: float
     attempts: int
+    token_wait_s: float = 0.0
+    throttle_wait_s: float = 0.0
 
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
+
+    @property
+    def model_latency_s(self) -> float:
+        """Time spent in the provider call, excluding client-side pacing sleeps."""
+        return max(0.0, self.latency_s - self.token_wait_s - self.throttle_wait_s)
 
 
 class ChatBackend(Protocol):
@@ -556,6 +563,8 @@ class LLMClient:
     ) -> LLMResponse:
         last_error: BaseException | None = None
         started = time.perf_counter()
+        token_wait_start = len(self.token_waits)
+        throttle_wait_start = len(self.throttle_waits)
 
         for attempt in range(1, self.max_attempts + 1):
             # Token budget first: never count a request we are not going to send.
@@ -618,6 +627,10 @@ class LLMClient:
                 completion_tokens=result.completion_tokens,
                 latency_s=time.perf_counter() - started,
                 attempts=attempt,
+                token_wait_s=round(sum(self.token_waits[token_wait_start:]), 3),
+                throttle_wait_s=round(
+                    sum(self.throttle_waits[throttle_wait_start:]), 3
+                ),
             )
 
         raise LLMError(f"Request failed: {last_error}")

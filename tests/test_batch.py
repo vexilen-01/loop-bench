@@ -421,6 +421,31 @@ def test_batch_records_its_settings_in_state(tmp_path: Path) -> None:
     }
 
 
+def test_batch_state_records_provider_and_model(tmp_path: Path) -> None:
+    reply = add_task(tmp_path / "tasks", "alpha")
+    result = run_batch(
+        make_config(tmp_path),
+        client=BatchFakeClient({"alpha": reply}),
+        dry_run=True,
+        echo=lambda _: None,
+    )
+
+    state = json.loads((result.batch_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["provider"] == "fake"
+    assert state["model"] == "fake-model"
+
+
+def test_resuming_under_a_different_model_is_rejected(tmp_path: Path) -> None:
+    replies = {"alpha": add_task(tmp_path / "tasks", "alpha")}
+    run_batch(make_config(tmp_path), client=BatchFakeClient(replies), echo=lambda _: None)
+
+    other = BatchFakeClient(replies)
+    other.settings.model = "other-model"
+
+    with pytest.raises(ValueError, match="different provider/model"):
+        run_batch(make_config(tmp_path), client=other, echo=lambda _: None)
+
+
 def test_resuming_with_different_settings_is_rejected(tmp_path: Path) -> None:
     replies = {"alpha": add_task(tmp_path / "tasks", "alpha")}
     run_batch(make_config(tmp_path), client=BatchFakeClient(replies), echo=lambda _: None)
