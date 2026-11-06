@@ -311,11 +311,12 @@ that starts green or has no working solution would quietly bias the pilot; namin
 failure makes the repair obvious. / Alternative: reuse the core parametrisation over every `tasks/`
 folder, which would fail on staged names missing from `SUITE_SPECS`.
 
-**`select_tasks` and the batch CLI take a repeatable `--suite` filter (`core` or `staged`).** The
-filter is independent of `--difficulty`, and an unknown suite is rejected when `BatchConfig` is
-built. / The pilot must run exactly the staged set without relying on folder names or a hand-written
-task list. / Alternative: a separate `tasks-staged/` root, which duplicates the loader and the
-materialisation safety checks.
+**`select_tasks` and the batch CLI take a repeatable `--suite` filter (`core` or `staged`), and no
+filter means core only.** Staged tasks are selected only by `suites=("staged",)` / `--suite staged`;
+an unknown suite is rejected when `BatchConfig` is built. / The pilot must run exactly the staged set
+without relying on folder names or a hand-written task list, while an ordinary `python -m src.batch`
+keeps behaving like the Phase 2 runner and never mixes the pilot set into a routine run. / Alternative:
+treat an empty filter as "all", which silently adds eight pilot tasks to every unfiltered batch.
 
 **`results.csv` records `claimed_success` and `truly_correct` instead of one `success` column.**
 `claimed_success` is the visible (weak) verifier verdict; `truly_correct` is the held-out verdict and
@@ -334,6 +335,28 @@ more deterministic than the experiment is, while silently changing settings on r
 experiments under one id. `repeats` is fixed at 1 for the pilot; Stage C adds repetitions as
 separate batches. / Alternative: keep temperature 0.0 until Stage C, or let resume overwrite the
 recorded settings, which loses the only evidence of how the earlier rows were produced.
+
+**Earlier batches are not directly comparable on temperature.** Phase 2 and the earlier local
+batches ran with the old 0.0 default; the 0.7 default starts with the staged pilot. Their success
+counts remain useful as a baseline, but token/sampling differences cannot be attributed to the loop
+design alone. / Mixing settings within one comparison would confound the effect under test with a
+decoding change. / Alternative: re-run the Phase 2 set at 0.7 before starting Stage C, which spends
+quota without answering the staged question.
+
+**Resume safety: a batch id owns one settings object.** `state.json` stores the experiment knobs on
+first write, and `run_batch` refuses to resume if the current configuration differs; the error names
+the remedy (a new `--batch-id`). / A multi-day free-tier batch is resumed by re-running the same
+command, so a changed flag is easy to do accidentally; mixing two configurations under one id would
+make every per-batch comparison unauditable. / Alternative: warn and overwrite the settings, which
+silently re-labels earlier rows.
+
+**The pilot is two passes per model at identical settings, as separate batch ids.** `pilot-a-*` and
+`pilot-b-*` run the same 8 staged tasks with the same flags; only `--batch-id` differs. The pair
+shows run-to-run spread at temperature 0.7, which a single `repeats=1` pass cannot. Stage C then
+adds more repetitions and the loop-design comparisons. / A one-shot pilot would report a point
+estimate with no sense of variance, and the obvious alternative (repeats inside one batch) does not
+fit the current schema without duplicating task ids. / Alternative: encode repeats as an in-batch
+counter, which complicates resume and the CSV key without improving this pilot.
 
 **Staged tasks: one easy, four medium, three hard.** `initials` is easy; `roman`, `duration`,
 `parse_size` and `phone` are medium; `isbn10`, `query` and `csv_line` are hard. / The pilot needs a

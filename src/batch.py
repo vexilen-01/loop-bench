@@ -37,7 +37,14 @@ from src.loop import (
     RunResult,
     run_task,
 )
-from src.tasks import DIFFICULTIES, SUITES, Task, TaskError, load_task
+from src.tasks import (
+    DEFAULT_SUITE,
+    DIFFICULTIES,
+    SUITES,
+    Task,
+    TaskError,
+    load_task,
+)
 
 DEFAULT_TASKS_DIR = REPO_ROOT / "tasks"
 DEFAULT_BATCH_ROOT = REPO_ROOT / "results" / "batches"
@@ -133,10 +140,14 @@ def select_tasks(
     difficulties: Sequence[str] = (),
     suites: Sequence[str] = (),
 ) -> list[Task]:
-    """Load every task folder, optionally filtered by difficulty and suite."""
+    """Load every task folder, optionally filtered by difficulty and suite.
+
+    No suite filter means the core set only: staged tasks are a pilot set and
+    must be requested explicitly with `suites=("staged",)` / `--suite staged`.
+    """
     root = Path(tasks_dir)
     wanted_difficulties = set(difficulties)
-    wanted_suites = set(suites)
+    wanted_suites = set(suites) or {DEFAULT_SUITE}
     selected: list[Task] = []
     for path in sorted(root.iterdir()):
         if not path.is_dir() or not (path / "task.json").is_file():

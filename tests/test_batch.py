@@ -371,6 +371,15 @@ def test_suite_filter_selects_the_staged_set(tmp_path: Path) -> None:
     assert [task.name for task in selected] == ["beta"]
 
 
+def test_unfiltered_selection_is_core_only(tmp_path: Path) -> None:
+    add_task(tmp_path / "tasks", "alpha", suite="core")
+    add_task(tmp_path / "tasks", "beta", suite="staged")
+
+    selected = select_tasks(tmp_path / "tasks")
+
+    assert [task.name for task in selected] == ["alpha"]
+
+
 def test_unknown_suite_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown suite"):
         BatchConfig(batch_id="x", tasks_dir=tmp_path / "tasks", suites=("nope",))
