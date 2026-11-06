@@ -383,6 +383,15 @@ Twenty commands are too many to keep in sync by hand, and the pilot schema (`pil
 one pass) must never be pooled with the ten-repeat Stage C groups. / Alternative: document the
 commands in the README, where they drift silently.
 
+**Stage C headline intervals resample tasks, not runs.** `src/analysis.py` computes claimed,
+truly-correct and false-claim rates with a task-level cluster bootstrap (whole tasks resampled with
+replacement, fixed seed, pooled runs inside each sampled task). Wilson intervals are reported per
+task but labelled descriptive. / Ten repeats of one task are repeated measurements of that task,
+not ten independent samples of task difficulty; resampling runs would understate uncertainty and
+make model differences look sharper than they are. / Alternative: per-run Wilson intervals, which
+are the right tool for a single task's repeat count but the wrong unit for the headline rate.
+
+
 
 **Staged tasks: one easy, four medium, three hard.** `initials` is easy; `roman`, `duration`,
 `parse_size` and `phone` are medium; `isbn10`, `query` and `csv_line` are hard. / The pilot needs a
