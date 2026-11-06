@@ -391,6 +391,14 @@ not ten independent samples of task difficulty; resampling runs would understate
 make model differences look sharper than they are. / Alternative: per-run Wilson intervals, which
 are the right tool for a single task's repeat count but the wrong unit for the headline rate.
 
+**The report is a stdlib CLI; the notebook is a thin viewer.** `scripts/analyze_phase3.py` reads
+`v2-*` batches (never `pilot-*`), computes the rates with `src/analysis.py` and writes
+`results/phase3/summary.md` plus optional JSON. `notebooks/phase3.ipynb` reuses the same functions
+only for tables and charts, and its dependencies live in `requirements-analysis.txt`. / The report
+must run on a bare checkout and stay testable without a kernel; charts are presentation, not
+computation, so they must not be the only way to get a number. / Alternative: compute everything in
+the notebook, which hides the method from `pytest` and pulls pandas into the core install.
+
 
 
 **Staged tasks: one easy, four medium, three hard.** `initials` is easy; `roman`, `duration`,

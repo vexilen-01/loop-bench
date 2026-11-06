@@ -1,0 +1,6 @@
+# Extra dependencies for notebooks/phase3.ipynb only.
+# The loop, batch runner and tests need just requirements.txt.
+-r requirements.txt
+pandas>=2.0
+matplotlib>=3.7
+jupyterlab>=4.0
