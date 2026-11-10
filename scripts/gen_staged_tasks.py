@@ -1137,16 +1137,22 @@ def test_an_empty_quote_is_ignored() -> None:
             "optionally followed by -PRERELEASE and then +BUILD. MAJOR, MINOR and PATCH "
             "are non-negative integers without leading zeros. A prerelease or build is "
             "one or more dot-separated identifiers containing only ASCII letters, digits "
-            "or hyphens. parse_version(text) returns (major, minor, patch, prerelease, "
+            "or hyphens. The charset rule applies to build identifiers as well as "
+            "prerelease. Every dot-separated identifier in a prerelease or build must be "
+            "non-empty. A numeric prerelease identifier has no leading zeros ('0' itself "
+            "is allowed). An empty or whitespace-only string is malformed and raises "
+            "ValueError. parse_version(text) returns (major, minor, patch, prerelease, "
             "build), where prerelease and build are tuples of strings, empty when absent, "
             "and raises ValueError for malformed input. compare_versions(left, right) "
             "returns -1, 0 or 1 by comparing major, then minor, then patch, then "
             "prerelease: numeric identifiers compare as integers, other identifiers "
             "compare lexically, a shorter prerelease list ranks lower when all its "
             "identifiers equal the longer list's in the same positions, and a version "
-            "without a prerelease ranks above one with a prerelease. Build metadata is "
-            "ignored when comparing. Make every test in tests/ pass without editing "
-            "anything under tests/."
+            "without a prerelease ranks above one with a prerelease. When identifiers "
+            "differ in kind, a numeric identifier ranks below an alphanumeric one. "
+            "Lexical comparison uses ASCII code-point order and is case-sensitive. Build "
+            "metadata is ignored when comparing. Make every test in tests/ pass without "
+            "editing anything under tests/."
         ),
         "starter": '''
 def parse_version(text):
@@ -1179,6 +1185,12 @@ def _valid_identifier(part):
     )
 
 
+def _valid_prerelease_identifier(part):
+    if not _valid_identifier(part):
+        return False
+    return not (part.isdigit() and len(part) > 1 and part[0] == "0")
+
+
 def parse_version(text):
     core, has_build, build_text = text.partition("+")
     core, has_pre, pre_text = core.partition("-")
@@ -1186,7 +1198,7 @@ def parse_version(text):
     prerelease = ()
     if has_pre:
         prerelease = tuple(pre_text.split("."))
-        if not all(_valid_identifier(part) for part in prerelease):
+        if not all(_valid_prerelease_identifier(part) for part in prerelease):
             raise ValueError(f"invalid prerelease: {text!r}")
     build = ()
     if has_build:
@@ -1321,6 +1333,41 @@ def test_multiple_numeric_prerelease_identifiers() -> None:
 
 def test_zero_version_is_allowed() -> None:
     assert parse_version("0.0.0") == (0, 0, 0, (), ())
+
+
+def test_empty_build_identifier_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_version("1.0.0+build..1")
+    with pytest.raises(ValueError):
+        parse_version("1.0.0+")
+
+
+def test_invalid_build_identifier_character_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_version("1.0.0+build_1")
+
+
+def test_numeric_prerelease_leading_zero_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_version("1.0.0-01")
+    assert parse_version("1.0.0-0") == (1, 0, 0, ("0",), ())
+
+
+def test_numeric_prerelease_ranks_below_alphanumeric() -> None:
+    assert compare_versions("1.0.0-1", "1.0.0-alpha") == -1
+    assert compare_versions("1.0.0-alpha", "1.0.0-1") == 1
+
+
+def test_lexical_comparison_is_case_sensitive() -> None:
+    assert compare_versions("1.0.0-Beta", "1.0.0-alpha") == -1
+    assert compare_versions("1.0.0-alpha", "1.0.0-Beta") == 1
+
+
+def test_empty_and_whitespace_versions_are_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_version("")
+    with pytest.raises(ValueError):
+        parse_version("   ")
 ''',
     },
 }

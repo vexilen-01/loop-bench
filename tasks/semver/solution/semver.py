@@ -18,6 +18,12 @@ def _valid_identifier(part):
     )
 
 
+def _valid_prerelease_identifier(part):
+    if not _valid_identifier(part):
+        return False
+    return not (part.isdigit() and len(part) > 1 and part[0] == "0")
+
+
 def parse_version(text):
     core, has_build, build_text = text.partition("+")
     core, has_pre, pre_text = core.partition("-")
@@ -25,7 +31,7 @@ def parse_version(text):
     prerelease = ()
     if has_pre:
         prerelease = tuple(pre_text.split("."))
-        if not all(_valid_identifier(part) for part in prerelease):
+        if not all(_valid_prerelease_identifier(part) for part in prerelease):
             raise ValueError(f"invalid prerelease: {text!r}")
     build = ()
     if has_build:

@@ -550,11 +550,13 @@ The staged set as a whole reports 11 tasks and every check passed. No batch was 
 
 ## Stage C spec audit — lru, brackets and semver strong-only assertions
 
-Scope: the three tasks added in commit 8, audited at commit 10. Method matches the earlier audit:
-a "strong-only" assertion is a test present in `strong_tests/` but absent from the visible
-`tests/` suite. "Traceable" means a sentence in `task.json`'s goal states the rule; "implied" means
-the goal makes it a direct consequence but never says it; "not stated" means a correct reading could
-reasonably fail the assertion. Nothing was changed in this commit.
+Scope: the three tasks added in commit 8, audited at commit 10 and completed at commit 11. Method
+matches the earlier audit: a "strong-only" assertion is a test present in `strong_tests/` but absent
+from the visible `tests/` suite. "Traceable" means a sentence in `task.json`'s goal states the rule;
+"implied" means the goal makes it a direct consequence but never says it; "not stated" means a correct
+reading could reasonably fail the assertion. Commit 11 changed only the semver goal, the semver
+solution's prerelease validation, and strong-only semver tests; no existing test or weak-suite test
+was changed.
 
 | task | strong-only test | assertion | exact justifying goal sentence | verdict |
 | --- | --- | --- | --- | --- |
@@ -574,49 +576,50 @@ reasonably fail the assertion. Nothing was changed in this commit.
 | semver | test_core_numbers_with_leading_zeros_are_rejected | 1.02.3 raises ValueError | "MAJOR, MINOR and PATCH are non-negative integers without leading zeros." | traceable |
 | semver | test_a_shorter_prerelease_list_ranks_lower | alpha < alpha.1 | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
 | semver | test_prerelease_identifiers_compare_lexically | beta > alpha | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
-| semver | test_empty_prerelease_identifier_is_rejected | 1.0.0-alpha..1 raises ValueError | "A prerelease or build is one or more dot-separated identifiers containing only ASCII letters, digits or hyphens." (no sentence says an identifier must be non-empty; this only implies it) | implied |
+| semver | test_empty_prerelease_identifier_is_rejected | 1.0.0-alpha..1 raises ValueError | "Every dot-separated identifier in a prerelease or build must be non-empty." + "parse_version(text) returns (major, minor, patch, prerelease, build), where prerelease and build are tuples of strings, empty when absent, and raises ValueError for malformed input." | traceable |
 | semver | test_invalid_identifier_character_is_rejected | 1.0.0-alpha_1 raises ValueError | "A prerelease or build is one or more dot-separated identifiers containing only ASCII letters, digits or hyphens." + "parse_version(text) returns (major, minor, patch, prerelease, build), where prerelease and build are tuples of strings, empty when absent, and raises ValueError for malformed input." | traceable |
 | semver | test_multiple_numeric_prerelease_identifiers | 1.0.0-1.2 < 1.0.0-1.10 | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
 | semver | test_zero_version_is_allowed | 0.0.0 parses as (0, 0, 0, (), ()) | "MAJOR, MINOR and PATCH are non-negative integers without leading zeros." (zero is non-negative) | traceable |
+| semver | test_empty_build_identifier_is_rejected | `1.0.0+build..1` and `1.0.0+` raise ValueError | "Every dot-separated identifier in a prerelease or build must be non-empty." + "parse_version(text) returns (major, minor, patch, prerelease, build), where prerelease and build are tuples of strings, empty when absent, and raises ValueError for malformed input." | traceable |
+| semver | test_invalid_build_identifier_character_is_rejected | `1.0.0+build_1` raises ValueError | "A prerelease or build is one or more dot-separated identifiers containing only ASCII letters, digits or hyphens." + "The charset rule applies to build identifiers as well as prerelease." + "parse_version(text) returns (major, minor, patch, prerelease, build), where prerelease and build are tuples of strings, empty when absent, and raises ValueError for malformed input." | traceable |
+| semver | test_numeric_prerelease_leading_zero_is_rejected | `1.0.0-01` raises ValueError while `1.0.0-0` parses | "A numeric prerelease identifier has no leading zeros ('0' itself is allowed)." | traceable |
+| semver | test_numeric_prerelease_ranks_below_alphanumeric | `1.0.0-1` < `1.0.0-alpha` | "When identifiers differ in kind, a numeric identifier ranks below an alphanumeric one." | traceable |
+| semver | test_lexical_comparison_is_case_sensitive | `1.0.0-Beta` < `1.0.0-alpha` | "Lexical comparison uses ASCII code-point order and is case-sensitive." | traceable |
+| semver | test_empty_and_whitespace_versions_are_rejected | `""` and `"   "` raise ValueError | "An empty or whitespace-only string is malformed and raises ValueError." | traceable |
 
-Totals: 20 strong-only assertions; 18 trace to an explicit goal sentence, 2 are implied, 0 are not
-stated.
+Totals: 26 strong-only assertions; 25 trace to an explicit goal sentence, 1 is implied, 0 are not
+stated. The single implied assertion is `brackets::test_an_empty_quote_is_ignored`; every semver
+assertion is traceable.
 
 **Semver ambiguity checks.** These are the four rule classes called out for review:
 
-1. **Numeric vs alphanumeric identifier ordering.** SemVer ranks numeric identifiers below
-   alphanumeric ones. The goal says "numeric identifiers compare as integers, other identifiers
-   compare lexically" but never states the cross-kind order. No strong test compares a numeric
-   identifier with an alphanumeric one: `test_numeric_prerelease_identifiers_compare_as_integers`
-   and `test_multiple_numeric_prerelease_identifiers` are numeric-vs-numeric, while
-   `test_prerelease_identifiers_compare_lexically` is lexical-vs-lexical. **No assertion depends on
-   the unstated rule; it is an untested gap, not a fairness flag.**
-2. **ASCII vs case-insensitive lexical order.** The goal says "lexically" and uses "ASCII letters"
-   only to define the allowed character set. `test_prerelease_identifiers_compare_lexically`
-   compares "beta" with "alpha", where ASCII, case-sensitive and case-insensitive orders agree. **No
-   strong test distinguishes ASCII from case-insensitive ordering, so no assertion depends on the
-   unstated rule; a casefolding implementation would pass. Untested gap.**
-3. **Leading zeros in numeric prerelease identifiers.** The goal forbids leading zeros only for
-   MAJOR, MINOR and PATCH. `test_core_numbers_with_leading_zeros_are_rejected` tests 1.02.3, a core
-   number, not a prerelease. **No strong test requires rejecting 1.0.0-01, so no assertion depends on
-   the unstated rule; the goal is silent and the case is untested.**
-4. **Empty-string and whitespace edge cases.** `test_empty_prerelease_identifier_is_rejected` is the
-   one assertion that depends on an unstated rule: rejecting `alpha..1` requires reading "one or
-   more dot-separated identifiers" as "every identifier is non-empty". **Flagged as implied.** Empty
-   input (`""`), whitespace-only input (`"   "`) and empty build identifiers are not tested at all;
-   the goal's "malformed input" clause arguably covers them, but no explicit sentence or test pins
-   the behavior. Likewise, invalid characters are tested only in a prerelease identifier, not in
-   build metadata, although the grammar sentence applies to both.
+1. **Numeric vs alphanumeric identifier ordering.** The goal now states "When identifiers differ
+   in kind, a numeric identifier ranks below an alphanumeric one."
+   `test_numeric_prerelease_ranks_below_alphanumeric` checks `1.0.0-1 < 1.0.0-alpha` and the
+   reverse. Traceable.
+2. **ASCII vs case-insensitive lexical order.** The goal now states "Lexical comparison uses ASCII
+   code-point order and is case-sensitive." `test_lexical_comparison_is_case_sensitive` checks
+   `1.0.0-Beta < 1.0.0-alpha`, where case-insensitive order would disagree. Traceable.
+3. **Leading zeros in numeric prerelease identifiers.** The goal now states "A numeric prerelease
+   identifier has no leading zeros ('0' itself is allowed)."
+   `test_numeric_prerelease_leading_zero_is_rejected` checks that `1.0.0-01` raises while `1.0.0-0`
+   parses. Traceable.
+4. **Empty-string and whitespace edge cases.** The goal now states "Every dot-separated identifier
+   in a prerelease or build must be non-empty" and "An empty or whitespace-only string is malformed
+   and raises ValueError." Existing `test_empty_prerelease_identifier_is_rejected` covers the empty
+   prerelease identifier; `test_empty_build_identifier_is_rejected` covers `1.0.0+build..1` and
+   `1.0.0+`; `test_empty_and_whitespace_versions_are_rejected` covers `""` and `"   "`. The charset
+   rule for build is covered by `test_invalid_build_identifier_character_is_rejected`. All
+   traceable.
 
-**Flagged assertion.** `semver::test_empty_prerelease_identifier_is_rejected` is the only strong-only
-assertion in this group that relies on a rule the goal does not state. If strict traceability is
-wanted, the goal needs a sentence such as "Every dot-separated identifier must be non-empty." No test
-was changed in this commit.
+**Flagged assertions.** Commit 11 resolves the only semver flag:
+`test_empty_prerelease_identifier_is_rejected` is now justified by the explicit non-empty sentence.
+The only implied assertion left in the staged set is `brackets::test_an_empty_quote_is_ignored`. No
+existing test or weak-suite test was changed in commit 11.
 
-The four ambiguity classes above are recorded as measurement gaps: the tasks do not currently
-distinguish correct SemVer behavior from plausible shortcuts on cross-kind ordering, case sensitivity,
-prerelease leading zeros, or empty/whitespace input. Adding tests for them would also require stating
-the rules in the goal first.
+Across all 11 staged tasks the audit now totals 72 strong-only assertions: 46 from the original eight
+tasks (all traceable after commit 9) plus 26 from the three newer tasks (25 traceable and 1 implied).
+No strong-only assertion is "not stated".
 
 
 

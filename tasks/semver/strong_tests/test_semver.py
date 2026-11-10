@@ -68,3 +68,38 @@ def test_multiple_numeric_prerelease_identifiers() -> None:
 
 def test_zero_version_is_allowed() -> None:
     assert parse_version("0.0.0") == (0, 0, 0, (), ())
+
+
+def test_empty_build_identifier_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_version("1.0.0+build..1")
+    with pytest.raises(ValueError):
+        parse_version("1.0.0+")
+
+
+def test_invalid_build_identifier_character_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_version("1.0.0+build_1")
+
+
+def test_numeric_prerelease_leading_zero_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_version("1.0.0-01")
+    assert parse_version("1.0.0-0") == (1, 0, 0, ("0",), ())
+
+
+def test_numeric_prerelease_ranks_below_alphanumeric() -> None:
+    assert compare_versions("1.0.0-1", "1.0.0-alpha") == -1
+    assert compare_versions("1.0.0-alpha", "1.0.0-1") == 1
+
+
+def test_lexical_comparison_is_case_sensitive() -> None:
+    assert compare_versions("1.0.0-Beta", "1.0.0-alpha") == -1
+    assert compare_versions("1.0.0-alpha", "1.0.0-Beta") == 1
+
+
+def test_empty_and_whitespace_versions_are_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_version("")
+    with pytest.raises(ValueError):
+        parse_version("   ")
