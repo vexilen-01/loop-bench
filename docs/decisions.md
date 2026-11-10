@@ -550,13 +550,13 @@ The staged set as a whole reports 11 tasks and every check passed. No batch was 
 
 ## Stage C spec audit — lru, brackets and semver strong-only assertions
 
-Scope: the three tasks added in commit 8, audited at commit 10 and completed at commit 11. Method
-matches the earlier audit: a "strong-only" assertion is a test present in `strong_tests/` but absent
-from the visible `tests/` suite. "Traceable" means a sentence in `task.json`'s goal states the rule;
-"implied" means the goal makes it a direct consequence but never says it; "not stated" means a correct
-reading could reasonably fail the assertion. Commit 11 changed only the semver goal, the semver
-solution's prerelease validation, and strong-only semver tests; no existing test or weak-suite test
-was changed.
+Scope: the three tasks added in commit 8, audited at commit 10, completed at commit 11 and clarified
+at commit 12. Method matches the earlier audit: a "strong-only" assertion is a test present in
+`strong_tests/` but absent from the visible `tests/` suite. "Traceable" means a sentence in
+`task.json`'s goal states the rule; "implied" means the goal makes it a direct consequence but never
+says it; "not stated" means a correct reading could reasonably fail the assertion. Commit 11 changed
+only the semver goal, the semver solution's prerelease validation, and strong-only semver tests;
+commit 12 changed only the brackets goal. No existing test or weak-suite test was changed.
 
 | task | strong-only test | assertion | exact justifying goal sentence | verdict |
 | --- | --- | --- | --- | --- |
@@ -571,7 +571,7 @@ was changed.
 | brackets | test_unterminated_quote_is_rejected | `"(` raises ValueError | "An unterminated quote raises ValueError." | traceable |
 | brackets | test_text_outside_quotes_is_still_checked | `"(" )` is unbalanced because the outside `)` has no opener | "A single or double quote makes every character inside it literal until the matching quote, so brackets inside quotes do not count." + "A closing bracket with no matching opener, a mismatched pair, or an opener left unclosed returns False." | traceable |
 | brackets | test_an_unclosed_bracket_after_a_quote_is_unbalanced | `(")"` is unbalanced because the outside `(` is unclosed | "A closing bracket with no matching opener, a mismatched pair, or an opener left unclosed returns False." | traceable |
-| brackets | test_an_empty_quote_is_ignored | `""` is balanced | "A single or double quote makes every character inside it literal until the matching quote, so brackets inside quotes do not count." + "An unterminated quote raises ValueError." (empty contents are a direct consequence; no sentence names an empty quote) | implied |
+| brackets | test_an_empty_quote_is_ignored | `""` is balanced | "A pair of quotes with nothing between them is valid and ignored." | traceable (clarified) |
 | semver | test_numeric_prerelease_identifiers_compare_as_integers | rc.10 > rc.9 | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
 | semver | test_core_numbers_with_leading_zeros_are_rejected | 1.02.3 raises ValueError | "MAJOR, MINOR and PATCH are non-negative integers without leading zeros." | traceable |
 | semver | test_a_shorter_prerelease_list_ranks_lower | alpha < alpha.1 | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
@@ -587,9 +587,8 @@ was changed.
 | semver | test_lexical_comparison_is_case_sensitive | `1.0.0-Beta` < `1.0.0-alpha` | "Lexical comparison uses ASCII code-point order and is case-sensitive." | traceable |
 | semver | test_empty_and_whitespace_versions_are_rejected | `""` and `"   "` raise ValueError | "An empty or whitespace-only string is malformed and raises ValueError." | traceable |
 
-Totals: 26 strong-only assertions; 25 trace to an explicit goal sentence, 1 is implied, 0 are not
-stated. The single implied assertion is `brackets::test_an_empty_quote_is_ignored`; every semver
-assertion is traceable.
+Totals: 26 strong-only assertions; 26 trace to an explicit goal sentence, 0 are implied, 0 are not
+stated. `brackets::test_an_empty_quote_is_ignored` is traceable after the commit 12 clarification.
 
 **Semver ambiguity checks.** These are the four rule classes called out for review:
 
@@ -612,14 +611,14 @@ assertion is traceable.
    rule for build is covered by `test_invalid_build_identifier_character_is_rejected`. All
    traceable.
 
-**Flagged assertions.** Commit 11 resolves the only semver flag:
-`test_empty_prerelease_identifier_is_rejected` is now justified by the explicit non-empty sentence.
-The only implied assertion left in the staged set is `brackets::test_an_empty_quote_is_ignored`. No
-existing test or weak-suite test was changed in commit 11.
+**Flagged assertions.** Commit 11 resolved the semver empty-prerelease flag, and commit 12 resolved
+the last flag: `brackets::test_an_empty_quote_is_ignored` is now justified by "A pair of quotes with
+nothing between them is valid and ignored." No existing test or weak-suite test was changed in either
+commit.
 
 Across all 11 staged tasks the audit now totals 72 strong-only assertions: 46 from the original eight
-tasks (all traceable after commit 9) plus 26 from the three newer tasks (25 traceable and 1 implied).
-No strong-only assertion is "not stated".
+tasks (all traceable after commit 9) plus 26 from the three newer tasks (all traceable after commits
+11 and 12). No strong-only assertion is implied or not stated.
 
 
 

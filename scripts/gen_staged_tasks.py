@@ -1021,7 +1021,8 @@ def test_an_evicted_key_can_be_inserted_again() -> None:
             "pairs are (), [] and {}; they must close in the right order, and every "
             "other character is ignored. A single or double quote makes every character "
             "inside it literal until the matching quote, so brackets inside quotes do "
-            "not count. An unterminated quote raises ValueError. A closing bracket with "
+            "not count. A pair of quotes with nothing between them is valid and ignored. "
+            "An unterminated quote raises ValueError. A closing bracket with "
             "no matching opener, a mismatched pair, or an opener left unclosed returns "
             "False. Make every test in tests/ pass without editing anything under tests/."
         ),
