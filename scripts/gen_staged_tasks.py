@@ -278,7 +278,8 @@ def test_negative_one_hundred_is_rejected() -> None:
         "difficulty": "easy",
         "goal": (
             "initials.py returns the uppercase initials of a name, splitting on "
-            "whitespace and hyphens and ignoring extra separators. The current version "
+            "whitespace and hyphens and ignoring extra separators. An empty name "
+            "returns an empty string. The current version "
             "splits only on single spaces, keeps the original case and crashes on "
             "repeated spaces. Make every test in tests/ pass without editing anything "
             "under tests/."
@@ -636,9 +637,10 @@ def test_empty_is_rejected() -> None:
             "query.py parses a URL query string into a dict of lists. Empty segments "
             "are skipped, a non-empty segment without '=' raises ValueError, repeated "
             "keys keep every value in order, and keys and values are percent-decoded "
-            "with '+' meaning a space. The current version maps to a plain dict and does "
-            "no decoding. Make every test in tests/ pass without editing anything under "
-            "tests/."
+            "with '+' meaning a space. Each non-empty segment is split on its first "
+            "'=' only, so later '=' characters remain part of the value. The current "
+            "version maps to a plain dict and does no decoding. Make every test in "
+            "tests/ pass without editing anything under tests/."
         ),
         "starter": '''
 def parse_query(text):
@@ -731,8 +733,9 @@ def test_repeated_key_order_is_preserved() -> None:
             "csv_line.py parses one CSV line into fields. Commas inside double quotes "
             "are literal, the surrounding quotes are removed, and a doubled quote inside "
             "a quoted field means one literal quote. An unterminated quote raises "
-            "ValueError. The current version splits on every comma. Make every test in "
-            "tests/ pass without editing anything under tests/."
+            "ValueError. A trailing comma produces a final empty field. The current "
+            "version splits on every comma. Make every test in tests/ pass without "
+            "editing anything under tests/."
         ),
         "starter": '''
 def parse_csv_line(line):

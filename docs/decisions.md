@@ -439,7 +439,7 @@ implementation could reasonably disagree.
 | duration | test_exact_minute (extra) | 60 -> `1m` | "Zero components are omitted" | traceable |
 | duration | test_negative_one_hundred_is_rejected (extra) | -100 raises ValueError | negative durations must raise | traceable |
 | initials | test_hyphenated_name_has_three_initials (held-out) | "Jean-Luc Picard" -> `JLP` | "splitting on whitespace and hyphens" | traceable |
-| initials | test_empty_name (held-out) | "" -> "" | **no sentence defines an empty name** | **not stated** |
+| initials | test_empty_name (held-out) | "" -> "" | "An empty name returns an empty string" | traceable (clarified) |
 | initials | test_single_name (extra) | "Ada" -> `A` | "returns the uppercase initials of a name" | traceable |
 | initials | test_mixed_whitespace_and_hyphen (extra) | "  mary-jane   watson " -> `MJW` | "splitting on whitespace and hyphens and ignoring extra separators" | traceable |
 | isbn10 | test_x_check_digit_is_valid (held-out) | "097522980X" is valid | "the last character may be an uppercase 'X' (worth 10)" | traceable |
@@ -464,29 +464,31 @@ implementation could reasonably disagree.
 | query | test_percent_escapes_are_decoded (held-out) | "q=a%26b" -> a&b | "keys and values are percent-decoded" | traceable |
 | query | test_missing_equals_sign_is_rejected (held-out) | "a=1&broken" raises ValueError | "a non-empty segment without '=' raises ValueError" | traceable |
 | query | test_key_is_decoded (held-out) | "a%20b=1" -> {"a b": ["1"]} | "keys and values are percent-decoded" | traceable |
-| query | test_equals_sign_in_value_is_kept (extra) | "token=a=b" -> {"token": ["a=b"]} | **no sentence says to split only on the first '='** | **not stated** |
+| query | test_equals_sign_in_value_is_kept (extra) | "token=a=b" -> {"token": ["a=b"]} | "Each non-empty segment is split on its first '=' only, so later '=' characters remain part of the value" | traceable (clarified) |
 | query | test_repeated_key_order_is_preserved (extra) | "a=3&b=1&a=2" -> order kept | "repeated keys keep every value in order" | traceable |
 | csv_line | test_escaped_quotes_inside_a_field (held-out) | `"He said ""hi""",x` | "a doubled quote inside a quoted field means one literal quote" | traceable |
 | csv_line | test_unterminated_quote_is_rejected (held-out) | `"abc` raises ValueError | "An unterminated quote raises ValueError" | traceable |
-| csv_line | test_trailing_comma_gives_an_empty_field (held-out) | "a,b," -> ["a","b",""] | "parses one CSV line into fields" (a trailing separator yields an empty field) | implied |
+| csv_line | test_trailing_comma_gives_an_empty_field (held-out) | "a,b," -> ["a","b",""] | "A trailing comma produces a final empty field" | traceable (clarified) |
 | csv_line | test_quoted_empty_field (held-out) | `"",b` -> ["","b"] | "the surrounding quotes are removed" | traceable |
 | csv_line | test_escaped_quote_alone (extra) | `""""` -> ['"'] | "a doubled quote inside a quoted field means one literal quote" | traceable |
 | csv_line | test_single_empty_field (extra) | `""` -> [""] | "the surrounding quotes are removed" | traceable |
 
-Totals: 46 strong-only assertions; 43 trace to an explicit goal sentence, 1 is implied, 2 are not
-stated. The audit changes no task; only this section is new.
+Totals: 46 strong-only assertions; 46 trace to an explicit goal sentence (43 as written, 3 after the
+clarifications in the entry below), 0 implied, 0 not stated. The audit changes no test or task code;
+the three clarify-only edits are goal text.
 
-**Flagged assertions.** (1) `initials::test_empty_name` checks `initials("") == ""`, but the goal never
-says what an empty name returns (empty string vs. an error are both defensible). (2)
-`query::test_equals_sign_in_value_is_kept` assumes the parser splits each segment on the first `=`
-only, so a value may contain `=`; the goal says which segments are invalid but not how many `=` are
-allowed. (3) `csv_line::test_trailing_comma_gives_an_empty_field` is implied by field splitting but
-never stated; it is low risk because any comma split produces the empty field naturally. / The first
-two are the same class of unstated rule that produced the pilot's isbn10 false claim, so the
-recommendation is to state them in the goals rather than delete the tests; the audit asks whether a
-correct reading of the goal could fail the assertion, which a pass count alone cannot show. /
-Alternative: leave the goals alone and treat the tests as discovery, which makes the false-claim rate
-partly an artifact of wording.
+**Flagged assertions (resolved by clarifying the goal).** (1) `initials::test_empty_name` checks
+`initials("") == ""`, but the goal originally never says what an empty name returns; the goal now
+states "An empty name returns an empty string." (2) `query::test_equals_sign_in_value_is_kept`
+assumes each segment splits on the first `=` only; the goal now states "Each non-empty segment is
+split on its first '=' only, so later '=' characters remain part of the value." (3)
+`csv_line::test_trailing_comma_gives_an_empty_field` is implied by field splitting; the goal now
+states "A trailing comma produces a final empty field." / The tests are kept and no starter,
+solution or naive code changed, so the weak/strong matrix is unaffected by construction. / The
+first two were the same class of unstated rule that produced the pilot's isbn10 false claim, so the
+rule is stated rather than the test deleted; the audit asks whether a correct reading of the goal
+could fail the assertion, which a pass count alone cannot show. / Alternative: delete the tests,
+which would make the false-claim rate partly an artifact of wording instead of a measurement.
 
 ## Stage C adds three hard tasks with thin weak suites
 

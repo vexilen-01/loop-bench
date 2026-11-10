@@ -1,6 +1,6 @@
 {
   "name": "csv_line",
-  "goal": "csv_line.py parses one CSV line into fields. Commas inside double quotes are literal, the surrounding quotes are removed, and a doubled quote inside a quoted field means one literal quote. An unterminated quote raises ValueError. The current version splits on every comma. Make every test in tests/ pass without editing anything under tests/.",
+  "goal": "csv_line.py parses one CSV line into fields. Commas inside double quotes are literal, the surrounding quotes are removed, and a doubled quote inside a quoted field means one literal quote. An unterminated quote raises ValueError. A trailing comma produces a final empty field. The current version splits on every comma. Make every test in tests/ pass without editing anything under tests/.",
   "verify": [
     "{python}",
     "-m",

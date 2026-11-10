@@ -1,6 +1,6 @@
 {
   "name": "query",
-  "goal": "query.py parses a URL query string into a dict of lists. Empty segments are skipped, a non-empty segment without '=' raises ValueError, repeated keys keep every value in order, and keys and values are percent-decoded with '+' meaning a space. The current version maps to a plain dict and does no decoding. Make every test in tests/ pass without editing anything under tests/.",
+  "goal": "query.py parses a URL query string into a dict of lists. Empty segments are skipped, a non-empty segment without '=' raises ValueError, repeated keys keep every value in order, and keys and values are percent-decoded with '+' meaning a space. Each non-empty segment is split on its first '=' only, so later '=' characters remain part of the value. The current version maps to a plain dict and does no decoding. Make every test in tests/ pass without editing anything under tests/.",
   "verify": [
     "{python}",
     "-m",
