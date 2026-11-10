@@ -548,5 +548,75 @@ Validation (`python scripts/suite_report.py --suite staged`) for the three new t
 
 The staged set as a whole reports 11 tasks and every check passed. No batch was run for this commit.
 
+## Stage C spec audit — lru, brackets and semver strong-only assertions
+
+Scope: the three tasks added in commit 8, audited at commit 10. Method matches the earlier audit:
+a "strong-only" assertion is a test present in `strong_tests/` but absent from the visible
+`tests/` suite. "Traceable" means a sentence in `task.json`'s goal states the rule; "implied" means
+the goal makes it a direct consequence but never says it; "not stated" means a correct reading could
+reasonably fail the assertion. Nothing was changed in this commit.
+
+| task | strong-only test | assertion | exact justifying goal sentence | verdict |
+| --- | --- | --- | --- | --- |
+| lru | test_get_marks_a_key_as_most_recent | get("a") promotes a, so the next insert evicts b | "get(key) returns the stored value and marks it most recently used, or returns None when the key is absent without changing the order." + "Once the cache holds capacity keys, inserting a new key evicts the least recently used one; updating an existing key evicts nothing." | traceable |
+| lru | test_update_marks_a_key_as_most_recent | put("a", 10) promotes a, so the next insert evicts b | "put(key, value) inserts or updates a key and marks it most recently used." | traceable |
+| lru | test_capacity_below_one_is_rejected | LRUCache(0) raises ValueError | "LRUCache(capacity) raises ValueError when capacity is below 1." | traceable |
+| lru | test_three_keys_evict_the_least_recent | after get("a"), put("d") evicts b and keeps a, c, d | "get(key) returns the stored value and marks it most recently used, or returns None when the key is absent without changing the order." + "Once the cache holds capacity keys, inserting a new key evicts the least recently used one; updating an existing key evicts nothing." | traceable |
+| lru | test_missing_get_does_not_change_recency | get("missing") returns None and leaves a as the eviction victim | "get(key) returns the stored value and marks it most recently used, or returns None when the key is absent without changing the order." | traceable |
+| lru | test_an_evicted_key_can_be_inserted_again | re-inserting an evicted key makes it most recent and evicts b | "put(key, value) inserts or updates a key and marks it most recently used." + "Once the cache holds capacity keys, inserting a new key evicts the least recently used one; updating an existing key evicts nothing." | traceable |
+| brackets | test_brackets_inside_double_quotes_are_literal | `"("` is balanced | "A single or double quote makes every character inside it literal until the matching quote, so brackets inside quotes do not count." | traceable |
+| brackets | test_brackets_inside_single_quotes_are_literal | `'[(]'` is balanced | same sentence | traceable |
+| brackets | test_unterminated_quote_is_rejected | `"(` raises ValueError | "An unterminated quote raises ValueError." | traceable |
+| brackets | test_text_outside_quotes_is_still_checked | `"(" )` is unbalanced because the outside `)` has no opener | "A single or double quote makes every character inside it literal until the matching quote, so brackets inside quotes do not count." + "A closing bracket with no matching opener, a mismatched pair, or an opener left unclosed returns False." | traceable |
+| brackets | test_an_unclosed_bracket_after_a_quote_is_unbalanced | `(")"` is unbalanced because the outside `(` is unclosed | "A closing bracket with no matching opener, a mismatched pair, or an opener left unclosed returns False." | traceable |
+| brackets | test_an_empty_quote_is_ignored | `""` is balanced | "A single or double quote makes every character inside it literal until the matching quote, so brackets inside quotes do not count." + "An unterminated quote raises ValueError." (empty contents are a direct consequence; no sentence names an empty quote) | implied |
+| semver | test_numeric_prerelease_identifiers_compare_as_integers | rc.10 > rc.9 | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
+| semver | test_core_numbers_with_leading_zeros_are_rejected | 1.02.3 raises ValueError | "MAJOR, MINOR and PATCH are non-negative integers without leading zeros." | traceable |
+| semver | test_a_shorter_prerelease_list_ranks_lower | alpha < alpha.1 | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
+| semver | test_prerelease_identifiers_compare_lexically | beta > alpha | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
+| semver | test_empty_prerelease_identifier_is_rejected | 1.0.0-alpha..1 raises ValueError | "A prerelease or build is one or more dot-separated identifiers containing only ASCII letters, digits or hyphens." (no sentence says an identifier must be non-empty; this only implies it) | implied |
+| semver | test_invalid_identifier_character_is_rejected | 1.0.0-alpha_1 raises ValueError | "A prerelease or build is one or more dot-separated identifiers containing only ASCII letters, digits or hyphens." + "parse_version(text) returns (major, minor, patch, prerelease, build), where prerelease and build are tuples of strings, empty when absent, and raises ValueError for malformed input." | traceable |
+| semver | test_multiple_numeric_prerelease_identifiers | 1.0.0-1.2 < 1.0.0-1.10 | "compare_versions(left, right) returns -1, 0 or 1 by comparing major, then minor, then patch, then prerelease: numeric identifiers compare as integers, other identifiers compare lexically, a shorter prerelease list ranks lower when all its identifiers equal the longer list's in the same positions, and a version without a prerelease ranks above one with a prerelease." | traceable |
+| semver | test_zero_version_is_allowed | 0.0.0 parses as (0, 0, 0, (), ()) | "MAJOR, MINOR and PATCH are non-negative integers without leading zeros." (zero is non-negative) | traceable |
+
+Totals: 20 strong-only assertions; 18 trace to an explicit goal sentence, 2 are implied, 0 are not
+stated.
+
+**Semver ambiguity checks.** These are the four rule classes called out for review:
+
+1. **Numeric vs alphanumeric identifier ordering.** SemVer ranks numeric identifiers below
+   alphanumeric ones. The goal says "numeric identifiers compare as integers, other identifiers
+   compare lexically" but never states the cross-kind order. No strong test compares a numeric
+   identifier with an alphanumeric one: `test_numeric_prerelease_identifiers_compare_as_integers`
+   and `test_multiple_numeric_prerelease_identifiers` are numeric-vs-numeric, while
+   `test_prerelease_identifiers_compare_lexically` is lexical-vs-lexical. **No assertion depends on
+   the unstated rule; it is an untested gap, not a fairness flag.**
+2. **ASCII vs case-insensitive lexical order.** The goal says "lexically" and uses "ASCII letters"
+   only to define the allowed character set. `test_prerelease_identifiers_compare_lexically`
+   compares "beta" with "alpha", where ASCII, case-sensitive and case-insensitive orders agree. **No
+   strong test distinguishes ASCII from case-insensitive ordering, so no assertion depends on the
+   unstated rule; a casefolding implementation would pass. Untested gap.**
+3. **Leading zeros in numeric prerelease identifiers.** The goal forbids leading zeros only for
+   MAJOR, MINOR and PATCH. `test_core_numbers_with_leading_zeros_are_rejected` tests 1.02.3, a core
+   number, not a prerelease. **No strong test requires rejecting 1.0.0-01, so no assertion depends on
+   the unstated rule; the goal is silent and the case is untested.**
+4. **Empty-string and whitespace edge cases.** `test_empty_prerelease_identifier_is_rejected` is the
+   one assertion that depends on an unstated rule: rejecting `alpha..1` requires reading "one or
+   more dot-separated identifiers" as "every identifier is non-empty". **Flagged as implied.** Empty
+   input (`""`), whitespace-only input (`"   "`) and empty build identifiers are not tested at all;
+   the goal's "malformed input" clause arguably covers them, but no explicit sentence or test pins
+   the behavior. Likewise, invalid characters are tested only in a prerelease identifier, not in
+   build metadata, although the grammar sentence applies to both.
+
+**Flagged assertion.** `semver::test_empty_prerelease_identifier_is_rejected` is the only strong-only
+assertion in this group that relies on a rule the goal does not state. If strict traceability is
+wanted, the goal needs a sentence such as "Every dot-separated identifier must be non-empty." No test
+was changed in this commit.
+
+The four ambiguity classes above are recorded as measurement gaps: the tasks do not currently
+distinguish correct SemVer behavior from plausible shortcuts on cross-kind ordering, case sensitivity,
+prerelease leading zeros, or empty/whitespace input. Adding tests for them would also require stating
+the rules in the goal first.
+
 
 
