@@ -24,6 +24,7 @@ import csv
 import json
 import math
 import random
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -73,6 +74,35 @@ class PairedComparison:
     sign_test_p: float
 
 
+@dataclass(frozen=True)
+class AttemptIssue:
+    """An attempt that stopped on an error instead of a completed run.
+
+    Errored attempts live in `runs/*/summary.json` with `result.stop_reason` set
+    to `error`. They are deliberately kept out of the claimed/truly-correct
+    rates: a run that never produced edits says nothing about the claim.
+    """
+
+    batch: str
+    model: str
+    task: str
+    run_id: str
+    error_kind: str
+    error: str
+
+
+@dataclass(frozen=True)
+class ErrorSummary:
+    """Per-model error counts, kept separate from the claim rates."""
+
+    model: str
+    runs: int
+    attempts: int
+    kinds: dict[str, int]
+    tasks_rerun: tuple[str, ...]
+    tasks_missing: tuple[str, ...]
+
+
 def _parse_bool(text: str) -> bool | None:
     value = text.strip().lower()
     if value == "true":
@@ -117,6 +147,58 @@ def load_batch_rows(
                     )
                 )
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Errored attempts
+# ---------------------------------------------------------------------------
+
+
+def load_attempt_issues(
+    batch_dirs: Iterable[Path],
+) -> list[AttemptIssue]:
+    """Read every `runs/*/summary.json` and keep the attempts that errored.
+
+    A batch is single-suite in practice, so issues are attributed to the batch's
+    model without a suite filter. Successful attempts contribute nothing.
+    """
+    issues: list[AttemptIssue] = []
+    for directory in batch_dirs:
+        directory = Path(directory)
+        runs_dir = directory / "runs"
+        if not runs_dir.is_dir():
+            continue
+        state_path = directory / "state.json"
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise AnalysisError(f"{directory}: unreadable state.json") from exc
+        model = str(state.get("model") or "")
+        if not model:
+            raise AnalysisError(f"{directory}: state.json has no model")
+        for run_dir in sorted(runs_dir.iterdir()):
+            summary_path = run_dir / "summary.json"
+            if not summary_path.is_file():
+                continue
+            try:
+                data = json.loads(summary_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise AnalysisError(f"{summary_path}: unreadable summary.json") from exc
+            result = data.get("result") or {}
+            error = result.get("error")
+            if not error:
+                continue
+            issues.append(
+                AttemptIssue(
+                    batch=directory.name,
+                    model=model,
+                    task=str(data.get("task") or run_dir.name),
+                    run_id=str(data.get("run_id") or run_dir.name),
+                    error_kind=str(result.get("error_kind") or "unknown"),
+                    error=str(error),
+                )
+            )
+    return issues
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +338,44 @@ def per_task_rates(rows: Sequence[RunRow]) -> dict[str, dict[str, object]]:
                 1 for row in trues if row.claimed and row.truly is False
             ),
         }
+    return result
+
+
+def error_summaries(
+    rows: Sequence[RunRow],
+    issues: Sequence[AttemptIssue],
+) -> dict[str, ErrorSummary]:
+    """Per-model error counts, separate from the claimed/truly-correct rates.
+
+    `tasks_rerun` lists the batch/task pairs that errored at least once and also
+    have a completed run, i.e. the retry produced a usable measurement.
+    `tasks_missing` lists errored pairs with no completed run at all.
+    """
+    completed: dict[str, set[tuple[str, str]]] = {}
+    runs: dict[str, int] = {}
+    for row in rows:
+        completed.setdefault(row.model, set()).add((row.batch, row.task))
+        runs[row.model] = runs.get(row.model, 0) + 1
+
+    result: dict[str, ErrorSummary] = {}
+    models = sorted(set(runs) | {issue.model for issue in issues})
+    for model in models:
+        model_issues = [issue for issue in issues if issue.model == model]
+        present = completed.get(model, set())
+        rerun = sorted(
+            {f"{issue.batch}/{issue.task}" for issue in model_issues}
+            & {f"{batch}/{task}" for batch, task in present}
+        )
+        everything = {f"{issue.batch}/{issue.task}" for issue in model_issues}
+        kinds = Counter(issue.error_kind for issue in model_issues)
+        result[model] = ErrorSummary(
+            model=model,
+            runs=runs.get(model, 0),
+            attempts=len(model_issues),
+            kinds=dict(sorted(kinds.items())),
+            tasks_rerun=tuple(rerun),
+            tasks_missing=tuple(sorted(everything - set(rerun))),
+        )
     return result
 
 

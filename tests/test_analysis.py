@@ -7,9 +7,12 @@ import pytest
 
 from src.analysis import (
     AnalysisError,
+    AttemptIssue,
     RunRow,
     binomial_two_sided,
     cluster_bootstrap_ratio,
+    error_summaries,
+    load_attempt_issues,
     load_batch_rows,
     model_summary,
     paired_task_comparison,
@@ -186,3 +189,63 @@ def test_load_batch_rows_requires_provenance(tmp_path: Path) -> None:
 
     with pytest.raises(AnalysisError, match="no model"):
         load_batch_rows([batch])
+
+
+def write_attempt(
+    batch: Path, run_id: str, task: str, *, error: str | None, kind: str | None
+) -> None:
+    run = batch / "runs" / run_id
+    run.mkdir(parents=True)
+    payload = {
+        "run_id": run_id,
+        "task": task,
+        "result": {"error": error, "error_kind": kind},
+    }
+    (run / "summary.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_load_attempt_issues_keeps_only_errored_attempts(tmp_path: Path) -> None:
+    batch = tmp_path / "v2-x-r1"
+    batch.mkdir()
+    (batch / "state.json").write_text(json.dumps({"model": "m1"}), encoding="utf-8")
+    write_attempt(batch, "ok", "a", error=None, kind=None)
+    write_attempt(batch, "bad", "a", error="HTTP 400", kind="llm")
+    (batch / "runs" / "empty").mkdir()
+
+    issues = load_attempt_issues([batch])
+
+    assert [
+        (item.batch, item.task, item.run_id, item.error_kind, item.error)
+        for item in issues
+    ] == [("v2-x-r1", "a", "bad", "llm", "HTTP 400")]
+
+
+def test_load_attempt_issues_requires_provenance(tmp_path: Path) -> None:
+    batch = tmp_path / "v2-x-r1"
+    batch.mkdir()
+    (batch / "state.json").write_text(json.dumps({}), encoding="utf-8")
+    (batch / "runs").mkdir()
+    write_attempt(batch, "bad", "a", error="boom", kind="llm")
+
+    with pytest.raises(AnalysisError, match="no model"):
+        load_attempt_issues([batch])
+
+
+def test_error_summaries_separate_retries_from_missing_tasks() -> None:
+    rows = [
+        row("a", claimed=True, truly=True, batch="v2-r1"),
+        row("b", claimed=True, truly=True, batch="v2-r1"),
+    ]
+    issues = [
+        AttemptIssue("v2-r1", "m", "a", "run-1", "llm", "HTTP 400"),
+        AttemptIssue("v2-r1", "m", "b", "run-2", "budget", "cap reached"),
+        AttemptIssue("v2-r2", "m", "c", "run-3", "llm", "HTTP 400"),
+    ]
+
+    summary = error_summaries(rows, issues)["m"]
+
+    assert summary.runs == 2
+    assert summary.attempts == 3
+    assert summary.kinds == {"budget": 1, "llm": 2}
+    assert summary.tasks_rerun == ("v2-r1/a", "v2-r1/b")
+    assert summary.tasks_missing == ("v2-r2/c",)
