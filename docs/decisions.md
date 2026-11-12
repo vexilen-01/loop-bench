@@ -620,5 +620,50 @@ Across all 11 staged tasks the audit now totals 72 strong-only assertions: 46 fr
 tasks (all traceable after commit 9) plus 26 from the three newer tasks (all traceable after commits
 11 and 12). No strong-only assertion is implied or not stated.
 
+## Phase 4 — experiment operations
 
+**Errored attempts were retried by re-running the same batch command, and the report now counts them per
+model and task.** A failed attempt never reaches `results.csv`, so the identical command picks the task
+up again; `state.json` keeps the completed run while the errored `runs/*/summary.json` stays on disk,
+which is where `load_attempt_issues` reads it. Five attempts errored: four Groq HTTP 400 "Tool choice is
+none, but model called a tool" on `openai/gpt-oss-20b` (`r1/csv_line`, `r4/semver`, `r5/csv_line`,
+`r5/semver`) and one daily-token stop (`r10/initials`); all five tasks have a completed run. / Resuming
+is the documented recovery path and touches neither tasks nor tests. / Alternative: automatic in-run
+retries, which would hide systematic provider behaviour behind the request count.
+
+**`v2-gpt-oss-20b-r10` hit the 180,000-token daily cap on 2026-11-11 and was resumed on 2026-11-12 with
+identical settings.** The `initials` attempt recorded 180,443 of 180,000 tokens used (leaving 1,000 for
+a reply) and stopped before its first iteration; the resume re-ran `initials` and the seven pending
+tasks. `state.json` keeps one settings object per batch and refuses a resume with different flags, so
+the split day cannot mix configurations. / The same batch id keeps the ten repeats comparable. /
+Alternative: start a new `r10b` batch, which would create an eleventh repeat-like row.
+
+**`pilot-*` batches are superseded and excluded from every reported number.** Three folders exist
+(`pilot-a-120b`, `pilot-a-20b`, `pilot-b-120b`), each with the earlier 8-task pilot set, not the 11
+staged tasks. `discover_batches` selects `v2-*` only and `phase3_plan.py --verify` reports "ignored 3
+pilot-* batch(es)". / Pooling them would mix task sets and would add a partial second pass. /
+Alternative: report them as an appendix, which invites comparisons the design does not support.
+
+**The experiment ran with a 900/day request cap and a 180,000/day token cap instead of AGENTS.md's 200
+requests/day development default.** One model-day is 110 runs plus retries and multi-iteration prompts;
+the 20b arm reached 226 requests on 2026-11-11, so the 200 default would have paused it mid-day. The
+180,000-token budget is what the run records, and it was the binding limit (20b stopped at 180,443
+tokens). / The request cap is a runaway guard, not an experimental knob, and the token budget still
+stops a bug from burning quota. / Alternative: keep 200 requests and spread each model-day over two
+days, which doubles calendar time without changing the measurement.
+
+**Every run used `--context fresh`; the other Phase 3 comparisons were not run.** All 220 completed
+runs record `context_mode: "fresh"`. AGENTS.md Phase 3 also lists persistent context, alternate stop
+rules and raw versus summarized feedback; none of those arms exist under `results/batches/`. / This
+experiment measures whether one loop design's claims are true, not which design is best, and a
+half-finished multi-arm grid would leave every contrast underpowered. / Alternative: four arms with
+2-3 repeats each, which the free-tier budget did not allow.
+
+**The experiment is AGENTS.md Phase 4 (verifier quality), even though commits and paths call it Stage C
+or Phase 3.** Each staged task pairs a thin visible suite with a held-out strong suite, and the headline
+number is claimed success minus truly correct: how often a weak verifier lets a wrong solution pass.
+That is the Phase 4 question. / The Stage A-C labels came from the pilot's staging (core set, suites,
+repeats) and are kept so paths and commit messages stay stable; this entry records the mapping. /
+Alternative: rename `results/phase3/` and `src/analysis.py`, which would break links without changing a
+number.
 
