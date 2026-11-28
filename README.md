@@ -143,7 +143,7 @@ difficulty; the per-task Wilson intervals are descriptive only.
 
 - Phases 0–2 (client, minimal loop, task set, batch runner): done.
 - Phase 4 (verifier quality — the experiment above): done.
-- AGENTS.md Phase 3 (comparing loop designs: fresh vs persistent, stop rules,
+- The original Phase 3 plan (comparing loop designs: fresh vs persistent, stop rules,
   raw vs summarized feedback): **not run**, future work.
 - Packaging and documentation: this README, `docs/results.md`, the chart and the
   offline demo.

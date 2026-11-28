@@ -164,7 +164,7 @@ as the pure function `decide_stop`. / One testable place for the rules, with the
 reason reported. / Alternative: checks scattered through the loop body.
 
 **No progress = the same verifier output twice in a row, compared after normalising it.** /
-Directly from AGENTS.md; also catches models that reply without any valid edit block, since the
+A fixed rule; also catches models that reply without any valid edit block, since the
 output then repeats. Normalisation strips ANSI codes and pytest's `in 0.04s` timing, without which
 two identical failures never compare equal and the loop keeps spinning. / Alternative: compare file
 hashes, which misses "edited but still broken".
@@ -644,7 +644,7 @@ staged tasks. `discover_batches` selects `v2-*` only and `phase3_plan.py --verif
 pilot-* batch(es)". / Pooling them would mix task sets and would add a partial second pass. /
 Alternative: report them as an appendix, which invites comparisons the design does not support.
 
-**The experiment ran with a 900/day request cap and a 180,000/day token cap instead of AGENTS.md's 200
+**The experiment ran with a 900/day request cap and a 180,000/day token cap instead of the 200
 requests/day development default.** One model-day is 110 runs plus retries and multi-iteration prompts;
 the 20b arm reached 226 requests on 2026-11-11, so the 200 default would have paused it mid-day. The
 180,000-token budget is what the run records, and it was the binding limit (20b stopped at 180,443
@@ -653,13 +653,13 @@ stops a bug from burning quota. / Alternative: keep 200 requests and spread each
 days, which doubles calendar time without changing the measurement.
 
 **Every run used `--context fresh`; the other Phase 3 comparisons were not run.** All 220 completed
-runs record `context_mode: "fresh"`. AGENTS.md Phase 3 also lists persistent context, alternate stop
+runs record `context_mode: "fresh"`. The original Phase 3 plan also lists persistent context, alternate stop
 rules and raw versus summarized feedback; none of those arms exist under `results/batches/`. / This
 experiment measures whether one loop design's claims are true, not which design is best, and a
 half-finished multi-arm grid would leave every contrast underpowered. / Alternative: four arms with
 2-3 repeats each, which the free-tier budget did not allow.
 
-**The experiment is AGENTS.md Phase 4 (verifier quality), even though commits and paths call it Stage C
+**The experiment is Phase 4 (verifier quality), even though commits and paths call it Stage C
 or Phase 3.** Each staged task pairs a thin visible suite with a held-out strong suite, and the headline
 number is claimed success minus truly correct: how often a weak verifier lets a wrong solution pass.
 That is the Phase 4 question. / The Stage A-C labels came from the pilot's staging (core set, suites,

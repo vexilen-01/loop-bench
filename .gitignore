@@ -7,6 +7,9 @@ __pycache__/
 # persisted daily LLM request counter
 .cache/
 
+# local agent instructions stay local
+AGENTS.md
+
 # raw run logs stay local; summary tables and charts may be committed later
 results/runs/
 results/*.jsonl
