@@ -1,5 +1,7 @@
 # loop-bench
 
+[![tests](https://github.com/vexilen-01/loop-bench/actions/workflows/tests.yml/badge.svg)](https://github.com/vexilen-01/loop-bench/actions/workflows/tests.yml)
+
 **Does a coding agent's "tests pass" actually mean the code is correct?**
 
 loop-bench is a small benchmark for LLM coding-agent loops. It runs a model in a
